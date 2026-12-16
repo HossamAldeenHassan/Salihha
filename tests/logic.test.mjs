@@ -181,6 +181,19 @@ test('backup deep validation: corrupt types rejected, export strips PIN secrets'
 });
 
 import { createLock } from '../js/lock.js';
+import { readFileSync } from 'node:fs';
+
+test('UX: أهداف لمس 44px والوضع الليلي ومؤشر الأوفلاين ومساعدات الاستلام والبحث', () => {
+  const css = readFileSync(new URL('../css/styles.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(sw.includes('salihha-v6'), 'SW cache should be salihha-v6');
+  assert.match(css, /\.postbtns button\{[^}]*min-height:44px/);
+  assert.ok(css.includes('body.dark{'), 'Dark mode tokens missing');
+  for (const sym of ['toggle-theme', 'offline-bar', 'check-all', 'clear-search', 'navbadge']) {
+    assert.ok(app.includes(sym), 'app.js missing UX symbol: ' + sym);
+  }
+});
 
 test('طرق الدفع وتوزيع المبالغ وعمولة الفني والتقييم', () => {
   const bd = L.paymentBreakdown({

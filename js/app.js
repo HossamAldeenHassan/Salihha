@@ -6,8 +6,11 @@ import { icon, logoSVG } from './icons.js';
 import { seed } from './seed.js';
 import { createLock } from './lock.js';
 
-const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user';
+const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user', THEME_KEY = 'salihha_theme';
 const { encryptLock, decryptLock } = createLock(KEY_KEY);
+let theme = 'light';
+try { theme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch {}
+const applyTheme = () => { if (typeof document !== 'undefined' && document.body) document.body.classList.toggle('dark', theme === 'dark'); };
 // ترحيل من اسم النسخة الأولى (mafakk) عشان بيانات أي تجربة سابقة ما تضيعش
 for (const [oldK, newK] of [['mafakk_v1', DB_KEY], ['mafakk_device_key', KEY_KEY], ['mafakk_user', USER_KEY]]) {
   try { if (!localStorage.getItem(newK) && localStorage.getItem(oldK)) localStorage.setItem(newK, localStorage.getItem(oldK)); } catch {}
@@ -82,21 +85,25 @@ function jobCard(j, compact = false) {
       <button data-action="open-job" data-id="${j.id}">التفاصيل</button>
       <button class="next" data-action="move" data-id="${j.id}" data-dir="1">التالي ›</button></div>`
     : `<div class="move-row"><button data-action="open-job" data-id="${j.id}">فتح التذكرة</button>
+      ${j.phone && j.phone.replace(/\D/g, '') ? `<a class="btn small" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}
       <a class="btn small wa" style="flex:1" target="_blank" rel="noopener noreferrer" href="${L.waLink(j.phone, L.waTemplate(j.status === 'ready' ? 'ready' : 'received', j, db.shop.name))}">واتساب</a></div>`}
   </article>`;
 }
 
 function shell(content) {
   const nav = [['home', 'الرئيسية', 'home'], ['jobs', 'الشغل', 'wrench'], ['intake', 'استلام', 'plus'], ['pos', 'البيع', 'cart'], ['more', 'المزيد', 'dots']];
+  const cartCount = cart.reduce((s, c) => s + (c.qty || 0), 0);
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   return `<header class="topbar"><div class="logo">${logoSVG}</div>
     <div class="brand"><h1>صَلِّحها</h1><p>${esc(db.shop.name)} · ورشتك في جيبك</p></div>
+    <button class="topbtn" data-action="toggle-theme" aria-label="تبديل الوضع الليلي والنهاري" title="تبديل المظهر">${theme === 'dark' ? '☀️' : '🌙'}</button>
     <button class="topbtn" data-action="open-search" aria-label="بحث سريع (Ctrl+K)" title="بحث سريع (Ctrl+K)">${icon('search', 20)}</button>
     <button class="userchip" data-action="switch-user" aria-label="تبديل المستخدم"><span class="dot"></span><span>${esc(me().name.split('—')[0].trim())}</span></button></header>
-  <main id="main">${content}</main>
+  <main id="main">${offline ? '<div class="offline-bar" role="status">أنت تعمل أوفلاين — كل بياناتك محفوظة بأمان على هذا الجهاز</div>' : ''}${content}</main>
   <nav class="bottomnav" aria-label="التنقل الرئيسي">${nav.map(([v, label, ic]) =>
     v === 'intake'
       ? `<button class="fab" data-action="nav" data-view="intake" aria-label="استلام جهاز جديد">${icon(ic)}<span>${label}</span></button>`
-      : `<button data-action="nav" data-view="${v}" ${view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></button>`).join('')}
+      : `<button data-action="nav" data-view="${v}" ${view === v ? 'aria-current="page"' : ''}>${v === 'pos' && cartCount ? `<span class="navbadge">${cartCount}</span>` : ''}${icon(ic)}<span>${label}</span></button>`).join('')}
   </nav>${sheet || ''}`;
 }
 
@@ -153,11 +160,13 @@ function vJobs() {
   return `<h2 class="view-title">الشغل</h2><p class="view-sub">اسحب الكارت أو دوس «التالي» عشان تحرك الجهاز بين المراحل.</p>
   <div class="toolbar">
     <div class="search"><label class="sr" for="q" style="position:absolute;left:-9999px">بحث</label>
-      <input id="q" type="search" placeholder="ابحث بالاسم، التليفون، الموديل، أو الكود…" value="${esc(jobsQuery)}" data-search></div>
+      <input id="q" type="search" placeholder="ابحث بالاسم، التليفون، الموديل، أو الكود…" value="${esc(jobsQuery)}" data-search>
+      ${jobsQuery ? '<button class="search-clear" type="button" data-action="clear-search" aria-label="مسح البحث">✕</button>' : ''}</div>
     <div class="seg" role="group" aria-label="طريقة العرض">
       <button data-action="jobs-mode" data-mode="kanban" aria-pressed="${jobsMode === 'kanban'}">لوحة</button>
       <button data-action="jobs-mode" data-mode="list" aria-pressed="${jobsMode === 'list'}">قائمة</button></div>
   </div>
+  ${q ? `<p class="view-sub" style="margin:-4px 0 10px">نتائج البحث: <b class="num">${list.length}</b> تذكرة</p>` : ''}
   ${jobsMode === 'kanban'
     ? `<div class="kanban">${cols.map(s => {
         const items = db.jobs.filter(j => j.status === s.id && match(j));
@@ -201,7 +210,7 @@ function vIntake() {
   if (!draft) draft = newDraft();
   const d = draft, step = intakeStep;
   const stepsBar = `<ol class="steps">${['العميل والجهاز', 'الفحص والصور', 'التوقيع والتسليم'].map((s, i) =>
-    `<li class="${step === i + 1 ? 'on' : ''}" ${step === i + 1 ? 'aria-current="step"' : ''}>${i + 1}. ${s}</li>`).join('')}</ol>`;
+    `<li class="${step === i + 1 ? 'on' : ''}" ${step === i + 1 ? 'aria-current="step"' : ''}>${i + 1 < step ? `<button type="button" data-action="intake-step" data-step="${i + 1}">${i + 1}. ${s}</button>` : `${i + 1}. ${s}`}</li>`).join('')}</ol>`;
   let body = '';
   if (step === 1) body = `<div class="cols">
     <div class="field"><label for="f-name">اسم العميل *</label><input id="f-name" type="text" autocomplete="name" value="${esc(d.customerName)}" data-draft="customerName" placeholder="مثال: أحمد سمير"></div>
@@ -218,6 +227,7 @@ function vIntake() {
     <button class="btn petrol block" data-action="intake-next">التالي: الفحص والصور</button>`;
   if (step === 2) body = `
     <p class="notice info">علّم على اللي شغال فعلًا قدام العميل. اللي مش متعلّم = كان بايظ قبل الاستلام، وده بيحميك من الخلافات.</p>
+    <div class="btnrow"><button type="button" class="btn small" data-action="check-all">تحديد الكل شغال</button><button type="button" class="btn small" data-action="check-none">إلغاء التحديد</button></div>
     <div class="checkgrid">${L.CHECKLIST.map((c, i) => `<label class="checkitem"><input type="checkbox" data-check="${i}" ${d.checklist[i] ? 'checked' : ''}>${c}</label>`).join('')}</div>
     <div class="field"><label>صور حالة الجهاز (من موبايلك — معاينة محلية)</label>
       <div class="photos">${[0, 1, 2].map(i => `<label class="photo">${d.photos[i] ? `<img loading="lazy" decoding="async" src="${d.photos[i]}" alt="صورة حالة الجهاز ${i + 1}">` : `${icon('phone', 26)}<span>${['وش الجهاز', 'ضهر الجهاز', 'العيب عن قرب'][i]}</span>`}
@@ -237,7 +247,9 @@ function vIntake() {
       <p class="hint">بالتوقيع العميل موافق إن الفحص ممكن يكشف أعطال إضافية، وإن مفيش إصلاح هيبدأ قبل موافقته على السعر، وإن الجهاز المنسي أكتر من 90 يوم بيتم التصرف فيه حسب سياسة المحل المعلنة.</p></div>
     <div class="btnrow"><button class="btn" data-action="intake-back">رجوع</button>
     <button class="btn primary" data-action="intake-submit">${icon('check', 20)} استلام وإنشاء تذكرة</button></div>`;
-  return `<h2 class="view-title">استلام جهاز</h2><p class="view-sub">ثلاث خطوات سريعة — الهدف تخلص في دقيقتين والعميل واقف.</p>
+  const hasDraftData = Boolean(d.customerName || d.phone || d.model || d.issue || d.photos.some(Boolean));
+  return `<div class="section-head" style="margin-top:0"><div><h2 class="view-title">استلام جهاز</h2><p class="view-sub" style="margin-bottom:0">ثلاث خطوات سريعة — الهدف تخلص في دقيقتين والعميل واقف.</p></div>
+    ${hasDraftData ? '<button type="button" class="linkbtn" data-action="intake-reset">مسح المسودة</button>' : ''}</div>
     ${stepsBar}<form class="form">${body}</form>`;
 }
 
@@ -303,7 +315,7 @@ function openJobSheet(id, justCreated = false) {
 
     <div class="card" style="margin-bottom:12px"><dl class="kv">
       <dt>العميل</dt><dd>${esc(j.customerName)}</dd>
-      <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)}</dd>
+      <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)} ${j.phone && j.phone.replace(/\D/g, '') ? `<a class="btn small" style="margin-inline-start:8px" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}</dd>
       <dt>العطل</dt><dd>${esc(j.issue)}</dd>
       ${j.imei ? `<dt>IMEI</dt><dd class="ltr num">${esc(j.imei)}</dd>` : ''}
       <dt>الفني</dt><dd>${esc(techName(j.techId))}</dd>
@@ -717,10 +729,12 @@ document.addEventListener('click', async e => {
   switch (a) {
     case 'nav': view = el.dataset.view; moreSub = null; sheet = null; render(); window.scrollTo(0, 0); break;
     case 'goto': view = el.dataset.view; moreSub = el.dataset.sub || null; render(); window.scrollTo(0, 0); break;
+    case 'toggle-theme': theme = theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem(THEME_KEY, theme); } catch {} applyTheme(); render(); toast(theme === 'dark' ? 'تم تفعيل الوضع الليلي' : 'تم تفعيل الوضع النهاري'); break;
+    case 'clear-search': jobsQuery = ''; jobsLimit = 50; render(); $('#q')?.focus(); break;
     case 'jobs-mode': jobsMode = el.dataset.mode; render(); break;
     case 'jobs-filter': jobsFilter = el.dataset.f; jobsLimit = 50; render(); break;
     case 'jobs-more': jobsLimit += 50; render(); break;
-    case 'open-job': openJobSheet(id); render(); break;
+    case 'open-job': openJobSheet(id); render(); $('.sheet .iconbtn')?.focus(); break;
     case 'open-search': openSearchSheet(); render(); setTimeout(() => { const elQ = $('#quick-q'); if (elQ) elQ.focus(); }, 20); break;
     case 'close-sheet': closeSheet(); break;
     case 'sheet-bg': if (e.target === el) closeSheet(); break;
@@ -788,11 +802,17 @@ document.addEventListener('click', async e => {
     case 'delete-job': if (confirm(`حذف تذكرة ${job.code} نهائيًا؟`)) { if (job.status !== 'delivered') L.restoreJobParts(db.inventory, job); db.jobs = db.jobs.filter(j => j.id !== id); save(); sheet = null; render(); } break;
     case 'intake-next':
       if (intakeStep === 1) {
-        if (!draft.customerName.trim() || !draft.model.trim() || !draft.issue.trim()) { toast('كمّل اسم العميل والموديل والعطل'); break; }
-        if (!L.isValidPhoneEG(draft.phone)) { toast('رقم الموبايل مش صحيح'); break; }
+        if (!draft.customerName.trim()) { toast('اكتب اسم العميل الأول'); $('#f-name')?.focus(); break; }
+        if (!L.isValidPhoneEG(draft.phone)) { toast('رقم الموبايل مش صحيح'); $('#f-phone')?.focus(); break; }
+        if (!draft.model.trim()) { toast('اكتب موديل الجهاز'); $('#f-model')?.focus(); break; }
+        if (!draft.issue.trim()) { toast('اكتب وصف العطل'); $('#f-issue')?.focus(); break; }
       }
       intakeStep = Math.min(3, intakeStep + 1); render(); window.scrollTo(0, 0); break;
     case 'intake-back': intakeStep = Math.max(1, intakeStep - 1); render(); break;
+    case 'intake-step': { const s = Number(el.dataset.step) || 1; if (s >= 1 && s < intakeStep) { intakeStep = s; render(); window.scrollTo(0, 0); } break; }
+    case 'intake-reset': if (confirm('مسح مسودة الاستلام الحالية والبدء من جديد؟')) { draft = newDraft(); intakeStep = 1; render(); } break;
+    case 'check-all': if (draft) { L.CHECKLIST.forEach((_, i) => { draft.checklist[i] = true; }); render(); } break;
+    case 'check-none': if (draft) { draft.checklist = {}; render(); } break;
     case 'sig-clear': draft.signature = null; render(); break;
     case 'intake-submit': await submitIntake(); break;
     case 'cart-add': {
@@ -872,7 +892,13 @@ document.addEventListener('input', e => {
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 150); }
   if (el.hasAttribute('data-quick-search')) { searchQuery = el.value;
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; openSearchSheet(); render(); const q = $('#quick-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 120); }
-  if (el.dataset.draft && draft) draft[el.dataset.draft] = el.value;
+  if (el.dataset.draft && draft) {
+    draft[el.dataset.draft] = el.value;
+    if (el.dataset.draft === 'phone') {
+      const hint = $('#phone-hint');
+      if (hint) hint.textContent = el.value && !L.isValidPhoneEG(el.value) ? 'الرقم شكله مش مصري صحيح — راجعه' : 'هنبعت عليه حالة الجهاز وعرض السعر';
+    }
+  }
   if (el.dataset.check !== undefined && draft) draft.checklist[el.dataset.check] = el.checked;
 });
 document.addEventListener('change', e => {
@@ -926,7 +952,10 @@ document.addEventListener('keydown', e => {
   }
 });
 
+applyTheme();
 render();
+window.addEventListener('online', () => render());
+window.addEventListener('offline', () => render());
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

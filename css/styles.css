@@ -34,7 +34,7 @@ bdi,.ltr{direction:ltr;unicode-bidi:isolate}
 .postrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:12px;background:var(--surface);flex-wrap:wrap}
 .postrow b{font-size:.86rem}
 .postbtns{display:flex;gap:4px}
-.postbtns button{min-height:36px;padding:4px 9px;border-radius:9px;border:1px solid var(--border);background:var(--bg);font-size:.78rem;font-weight:800}
+.postbtns button{min-height:44px;padding:6px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);font-size:.82rem;font-weight:800}
 .postbtns button[aria-pressed="true"][data-val="ok"]{background:var(--ok-soft);color:var(--ok);border-color:var(--ok)}
 .postbtns button[aria-pressed="true"][data-val="issue"]{background:var(--danger-soft);color:var(--danger);border-color:var(--danger)}
 .postbtns button[aria-pressed="true"][data-val="untested"]{background:var(--surface2);color:var(--ink);border-color:var(--muted)}
@@ -104,7 +104,8 @@ main{max-width:1080px;margin:0 auto;padding:var(--s4) var(--s4) calc(var(--nav-h
 .move-row .next{background:var(--petrol);color:#fff;border-color:var(--petrol)}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .search{flex:1 1 180px;position:relative}
-.search input{width:100%;min-height:var(--control);border:1px solid var(--border);border-radius:14px;padding:10px 14px;background:var(--surface)}
+.search input{width:100%;min-height:var(--control);border:1px solid var(--border);border-radius:14px;padding:10px 44px 10px 14px;background:var(--surface)}
+.search-clear{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:transparent;color:var(--muted);font-size:1rem;font-weight:800;border-radius:10px;display:grid;place-items:center}
 .seg{display:flex;background:var(--surface2);border-radius:14px;padding:4px;gap:4px}
 .seg button{border:0;background:transparent;border-radius:10px;min-height:var(--control-s);padding:6px 16px;font-weight:800;color:var(--muted)}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--petrol)}
@@ -123,6 +124,7 @@ textarea{min-height:84px;resize:vertical}
 input:focus,select:focus,textarea:focus{border-color:var(--petrol2);outline:3px solid rgba(14,79,75,.18)}
 .steps{display:flex;gap:6px;margin:0 0 16px;padding:0;list-style:none}
 .steps li{flex:1;text-align:center;font-size:.78rem;font-weight:800;color:var(--muted);padding-top:8px;border-top:5px solid var(--border);border-radius:4px}
+.steps li button{width:100%;background:none;border:0;color:inherit;font:inherit;min-height:44px;padding:0;text-decoration:underline;text-underline-offset:3px}
 .steps li.on{color:var(--petrol);border-color:var(--copper)}
 .checkgrid{display:grid;grid-template-columns:1fr;gap:8px}
 @media(min-width:560px){.checkgrid{grid-template-columns:1fr 1fr}}
@@ -210,3 +212,12 @@ th{color:var(--muted);font-size:.85rem}
 .portal .hero{text-align:center}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media(max-width:340px){.hero .big{font-size:2rem}.brand p{display:none}.userchip span{display:none}}
+
+/* ---------- UX polish: tactile press, offline bar, cart badge, dark mode ---------- */
+.btn:active,.quick button:active,.positem:active,.pinpad button:active,.bottomnav button:active,.topbtn:active,.move-row button:active{transform:scale(.98)}
+.offline-bar{background:var(--warn-soft);color:var(--warn);border:1px solid var(--border);border-radius:12px;padding:8px 12px;margin-bottom:12px;font-size:.86rem;font-weight:800;text-align:center}
+.navbadge{position:absolute;top:6px;inset-inline-start:calc(50% + 6px);min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--copper);color:#fff;font-size:.72rem;font-weight:800;display:grid;place-items:center}
+body.dark{--ink:#f3eee4;--muted:#a9bbb7;--bg:#0e1716;--surface:#162321;--surface2:#1f302d;--petrol:#165b57;--petrol2:#227d77;--copper:#d96627;--copper-soft:#3b2214;--ok-soft:#133521;--warn-soft:#3a270d;--danger-soft:#3d1616;--info-soft:#102d40;--border:#2b413d}
+body.dark input,body.dark select,body.dark textarea,body.dark .checkitem,body.dark .pinpad button,body.dark .qtyctl button{background:#1b2b28;color:var(--ink)}
+body.dark .kcol{background:rgba(22,35,33,.72)}
+body.dark .qrbox,body.dark canvas.sig{background:#fff;color:#12211f}
