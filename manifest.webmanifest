@@ -1,0 +1,13 @@
+{
+  "name": "صَلِّحها — إدارة ورشة صيانة",
+  "short_name": "صَلِّحها",
+  "description": "استلام، فحص، موافقة على السعر، تتبع، مخزون، بيع وضمان — يعمل بدون إنترنت",
+  "lang": "ar", "dir": "rtl",
+  "start_url": ".", "scope": ".", "display": "standalone",
+  "background_color": "#f6f1e7", "theme_color": "#0b3b39",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

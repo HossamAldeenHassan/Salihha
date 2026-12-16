@@ -1,0 +1,249 @@
+// صَلِّحها — طبقة منطق نقية قابلة للاختبار (بدون DOM)
+// Pure logic layer: money, statuses, alerts, warranty, phone, QR encoder.
+
+export const STATUSES = [
+  { id: 'received',        label: 'تم الاستلام',        short: 'استلام',   color: '#64748b' },
+  { id: 'diagnosing',      label: 'قيد الفحص',          short: 'فحص',      color: '#b45309' },
+  { id: 'waiting_approval',label: 'مستني موافقة العميل',short: 'موافقة',   color: '#be185d' },
+  { id: 'waiting_parts',   label: 'مستني قطع غيار',     short: 'قطع',      color: '#7c3aed' },
+  { id: 'repairing',       label: 'قيد الإصلاح',        short: 'إصلاح',    color: '#0369a1' },
+  { id: 'ready',           label: 'جاهز للاستلام',      short: 'جاهز',     color: '#15803d' },
+  { id: 'delivered',       label: 'تم التسليم',         short: 'اتسلّم',   color: '#0b3b39' },
+  { id: 'cancelled',       label: 'ملغي',               short: 'ملغي',     color: '#991b1b' },
+];
+export const statusOf = id => STATUSES.find(s => s.id === id) || STATUSES[0];
+export const OPEN_STATUSES = STATUSES.map(s => s.id).filter(id => id !== 'delivered' && id !== 'cancelled');
+
+export const CHECKLIST = [
+  'الشاشة سليمة بدون كسر', 'اللمس شغال في كل الشاشة', 'الكاميرا الأمامية', 'الكاميرا الخلفية',
+  'السماعة والمايك', 'الشحن والمنفذ', 'البصمة / Face ID', 'الأزرار (باور وصوت)',
+  'الشبكة والواي فاي', 'البطارية منتفخة؟', 'خدوش أو صدمات ظاهرة', 'فيه مياه دخلت الجهاز؟',
+];
+
+export const money = n => `${Math.round(Number(n) || 0).toLocaleString('en-US')} ج.م`;
+export const uid = (p = 'id') => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// كود تتبع قصير سهل النطق في التليفون (بدون حروف ملخبطه 0/O/1/I)
+export function trackingCode(seed = Math.random) {
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 6; i++) s += abc[Math.floor(seed() * abc.length)];
+  return 'SH-' + s;
+}
+// توكن موافقة/تتبع: عشوائي طويل، في النسخة الأونلاين يتحقق منه السيرفر وينتهي بوقت
+export function makeToken(bytes = 18) {
+  const a = new Uint8Array(bytes);
+  (globalThis.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => a[i] = Math.floor(Math.random() * 256));
+  return [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function normalizePhoneEG(raw = '') {
+  let d = String(raw).replace(/[^\d+]/g, '');
+  if (d.startsWith('+')) d = d.slice(1);
+  if (d.startsWith('0020')) d = d.slice(4);
+  if (d.startsWith('20') && d.length === 12) return d;
+  if (d.startsWith('0') && d.length === 11) return '20' + d.slice(1);
+  if (d.length === 10 && d.startsWith('1')) return '20' + d;
+  return d;
+}
+export const isValidPhoneEG = raw => /^20(10|11|12|15)\d{8}$/.test(normalizePhoneEG(raw));
+
+export const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / 86400000);
+
+// جهاز جاهز والعميل ماجاش: درجات 7 / 15 / 30 يوم
+export function forgottenTier(job, now = new Date()) {
+  if (job.status !== 'ready' || !job.readyAt) return null;
+  const d = daysBetween(job.readyAt, now);
+  if (d >= 30) return { tier: 30, days: d, label: 'منسي من شهر+' };
+  if (d >= 15) return { tier: 15, days: d, label: 'منسي من أسبوعين+' };
+  if (d >= 7)  return { tier: 7,  days: d, label: 'منسي من أسبوع+' };
+  return null;
+}
+
+export function jobTotals(job) {
+  const parts = (job.parts || []).reduce((s, p) => s + (Number(p.price) || 0) * (Number(p.qty) || 1), 0);
+  const partsCost = (job.parts || []).reduce((s, p) => s + (Number(p.cost) || 0) * (Number(p.qty) || 1), 0);
+  const labor = Number(job.labor) || 0;
+  const discount = Number(job.discount) || 0;
+  const total = Math.max(0, parts + labor - discount);
+  const paid = Number(job.paid) || 0;
+  return { parts, partsCost, labor, discount, total, paid, remaining: Math.max(0, total - paid), profit: total - partsCost };
+}
+
+// الربح الحقيقي = (صيانة اتسلّمت + مبيعات إكسسوار) − تكلفة القطع − مصروفات − مرتجعات
+export function trueProfit({ jobs = [], sales = [], expenses = [] } = {}) {
+  let repairRevenue = 0, repairPartsCost = 0, delivered = 0;
+  for (const j of jobs) {
+    if (j.status !== 'delivered') continue;
+    const t = jobTotals(j);
+    repairRevenue += t.total; repairPartsCost += t.partsCost; delivered++;
+  }
+  let posRevenue = 0, posCost = 0;
+  for (const s of sales) for (const it of (s.items || [])) {
+    posRevenue += (Number(it.price) || 0) * (Number(it.qty) || 1);
+    posCost += (Number(it.cost) || 0) * (Number(it.qty) || 1);
+  }
+  const exp = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const revenue = repairRevenue + posRevenue;
+  const cogs = repairPartsCost + posCost;
+  return { repairRevenue, posRevenue, revenue, repairPartsCost, posCost, cogs, expenses: exp, delivered, profit: revenue - cogs - exp };
+}
+
+export function warrantyState(job, now = new Date()) {
+  if (job.status !== 'delivered' || !job.deliveredAt || !job.warrantyDays) return null;
+  const end = new Date(job.deliveredAt); end.setDate(end.getDate() + Number(job.warrantyDays));
+  const left = daysBetween(now, end);
+  return { end: end.toISOString(), daysLeft: left, active: left >= 0 };
+}
+
+export const isLowStock = item => Number(item.qty) <= Number(item.minQty ?? 2);
+export function stockValue(items = []) {
+  return items.reduce((s, i) => s + (Number(i.cost) || 0) * (Number(i.qty) || 0), 0);
+}
+
+export function validateBackup(obj) {
+  if (!obj || typeof obj !== 'object') return { ok: false, error: 'الملف مش نسخة احتياطية صالحة' };
+  // 'mafakk' = اسم النسخة الأولى قبل إعادة التسمية — قبولها يحافظ على النسخ القديمة
+  if (obj.app !== 'salihha' && obj.app !== 'mafakk') return { ok: false, error: 'دي مش نسخة «صَلِّحها»' };
+  const d = obj.data;
+  if (!d || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return { ok: false, error: 'النسخة ناقصة بيانات أساسية' };
+  return { ok: true, jobs: d.jobs.length, items: d.inventory.length };
+}
+
+export function waTemplate(kind, job, shop = 'ورشة صَلِّحها') {
+  const t = jobTotals(job);
+  const dev = `${job.brand || ''} ${job.model || ''}`.trim();
+  const base = `أهلاً ${job.customerName || ''}، معاك ${shop}.`;
+  const map = {
+    received: `${base} استلمنا جهازك (${dev}) برقم تتبع ${job.code}. هنفحصه ونبعتلك التكلفة قبل ما نبدأ أي إصلاح.`,
+    quote: `${base} خلّصنا فحص جهازك (${dev}). التكلفة الإجمالية ${money(t.total)}${t.paid ? `، المدفوع ${money(t.paid)} والمتبقي ${money(t.remaining)}` : ''}. رد علينا بـ«موافق» عشان نبدأ، أو كلّمنا لو عندك سؤال. رقم التتبع: ${job.code}`,
+    ready: `${base} جهازك (${dev}) بقى جاهز للاستلام. المتبقي ${money(t.remaining)}. مواعيدنا من 11 صباحًا لـ10 مساءً. رقم التتبع: ${job.code}`,
+    forgotten: `${base} جهازك (${dev}) جاهز عندنا من فترة ولسه ما استلمتوش. ياريت تيجي تستلمه أو كلّمنا نرتّب معاد. رقم التتبع: ${job.code}`,
+    warranty: `${base} جهازك (${dev}) اتسلّم وعليه ضمان ${job.warrantyDays || 0} يوم على نفس العطل. احتفظ برقم التتبع: ${job.code}`,
+  };
+  return map[kind] || base;
+}
+export const waLink = (phone, text) => `https://wa.me/${normalizePhoneEG(phone)}?text=${encodeURIComponent(text)}`;
+
+export function fmtDuration(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h) return `${h} س ${m} د`;
+  if (m) return `${m} د ${s} ث`;
+  return `${s} ث`;
+}
+
+/* ---------- QR Encoder (Byte mode, EC level M, versions 1–6) ----------
+   مكتوب من الصفر حسب مواصفة QR: Reed–Solomon فوق GF(256)،
+   قناع ثابت رقم 0 (أي قناع صالح طالما معلومات التنسيق مطابقة). */
+const QR_M = [ // [totalCodewords, ecPerBlock, blocks, dataCodewords, alignmentCenters]
+  null,
+  [26, 10, 1, 16, []],
+  [44, 16, 1, 28, [6, 18]],
+  [70, 26, 1, 44, [6, 22]],
+  [100, 18, 2, 64, [6, 26]],
+  [134, 24, 2, 86, [6, 30]],
+  [172, 16, 4, 108, [6, 34]],
+];
+const GF_EXP = new Array(512), GF_LOG = new Array(256);
+{ let x = 1; for (let i = 0; i < 255; i++) { GF_EXP[i] = x; GF_LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; } for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255]; }
+const gfMul = (a, b) => (a && b) ? GF_EXP[GF_LOG[a] + GF_LOG[b]] : 0;
+function rsGenerator(deg) {
+  let poly = [1];
+  for (let i = 0; i < deg; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    for (let j = 0; j < poly.length; j++) { next[j] ^= gfMul(poly[j], GF_EXP[i]); next[j + 1] ^= poly[j]; }
+    poly = next;
+  }
+  return poly; // معاملات من الأقل درجة للأعلى
+}
+function rsRemainder(data, gen) {
+  const deg = gen.length - 1;
+  const res = new Array(deg).fill(0);
+  for (const b of data) {
+    const factor = b ^ res.shift(); res.push(0);
+    for (let i = 0; i < deg; i++) res[i] ^= gfMul(gen[deg - 1 - i], factor);
+  }
+  return res;
+}
+export function qrMatrix(text) {
+  const bytes = [...new TextEncoder().encode(String(text))];
+  let version = 0;
+  for (let v = 1; v <= 6; v++) if (bytes.length <= QR_M[v][3] - 2) { version = v; break; }
+  if (!version) throw new Error('النص أطول من سعة QR المحلي (104 بايت)');
+  const [, ecPerBlock, blocks, dataCw, align] = QR_M[version];
+  // bitstream: mode 0100 + length 8bit + data + terminator + pad
+  const bits = [];
+  const push = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+  push(0b0100, 4); push(bytes.length, 8); bytes.forEach(b => push(b, 8));
+  push(0, Math.min(4, dataCw * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  for (let pad = 0xec; data.length < dataCw; pad ^= 0xec ^ 0x11) data.push(pad);
+  // تقسيم بلوكات + EC + interleaving
+  const perBlock = dataCw / blocks, gen = rsGenerator(ecPerBlock);
+  const dataBlocks = [], ecBlocks = [];
+  for (let i = 0; i < blocks; i++) {
+    const blk = data.slice(i * perBlock, (i + 1) * perBlock);
+    dataBlocks.push(blk); ecBlocks.push(rsRemainder(blk, gen));
+  }
+  const final = [];
+  for (let i = 0; i < perBlock; i++) for (const b of dataBlocks) final.push(b[i]);
+  for (let i = 0; i < ecPerBlock; i++) for (const b of ecBlocks) final.push(b[i]);
+
+  const size = version * 4 + 17;
+  const m = Array.from({ length: size }, () => new Array(size).fill(null));
+  const set = (x, y, v) => { if (x >= 0 && x < size && y >= 0 && y < size) m[y][x] = v; };
+  const finder = (x0, y0) => {
+    for (let dy = -1; dy <= 7; dy++) for (let dx = -1; dx <= 7; dx++) {
+      const x = x0 + dx, y = y0 + dy;
+      if (x < 0 || x >= size || y < 0 || y >= size) continue;
+      const ring = dx === 0 || dx === 6 || dy === 0 || dy === 6;
+      const core = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+      set(x, y, (dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6 && (ring || core)) ? 1 : 0);
+    }
+  };
+  finder(0, 0); finder(size - 7, 0); finder(0, size - 7);
+  for (let i = 8; i < size - 8; i++) { set(i, 6, i % 2 === 0 ? 1 : 0); set(6, i, i % 2 === 0 ? 1 : 0); }
+  for (const cy of align) for (const cx of align) {
+    if ((cx === 6 && cy === 6) || (cx === 6 && cy === size - 7) || (cx === size - 7 && cy === 6)) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+      set(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1 ? 1 : 0);
+  }
+  set(8, size - 8, 1); // dark module
+  // حجز أماكن معلومات التنسيق
+  for (let i = 0; i < 9; i++) { if (m[8][i] === null) m[8][i] = 0; if (m[i][8] === null) m[i][8] = 0; }
+  for (let i = 0; i < 8; i++) { if (m[8][size - 1 - i] === null) m[8][size - 1 - i] = 0; if (m[size - 1 - i][8] === null) m[size - 1 - i][8] = 0; }
+  // وضع البيانات zigzag من تحت يمين + قناع 0: (r+c) زوجي
+  const finalBits = [];
+  final.forEach(b => push2(finalBits, b));
+  function push2(arr, b) { for (let i = 7; i >= 0; i--) arr.push((b >> i) & 1); }
+  let idx = 0, upward = true;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col = 5;
+    for (let i = 0; i < size; i++) {
+      const row = upward ? size - 1 - i : i;
+      for (const c of [col, col - 1]) {
+        if (m[row][c] !== null) continue;
+        let bit = idx < finalBits.length ? finalBits[idx++] : 0;
+        if ((row + c) % 2 === 0) bit ^= 1;
+        m[row][c] = bit;
+      }
+    }
+    upward = !upward;
+  }
+  // معلومات التنسيق: EC=M (00) + قناع 0 (000) → BCH(15,5) + قناع 0x5412
+  const data5 = 0b00000;
+  let rem = data5;
+  for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
+  const fmt = ((data5 << 10) | (rem & 0x3ff)) ^ 0x5412;
+  const fbit = i => (fmt >> i) & 1;
+  for (let i = 0; i <= 5; i++) m[8][i] = fbit(i);
+  m[8][7] = fbit(6); m[8][8] = fbit(7); m[7][8] = fbit(8);
+  for (let i = 9; i < 15; i++) m[14 - i][8] = fbit(i);
+  for (let i = 0; i < 8; i++) m[size - 1 - i][8] = fbit(i);
+  for (let i = 8; i < 15; i++) m[8][size - 15 + i] = fbit(i);
+  m[size - 8][8] = 1;
+  return m;
+}
