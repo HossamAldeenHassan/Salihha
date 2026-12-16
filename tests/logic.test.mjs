@@ -181,13 +181,14 @@ test('backup deep validation: corrupt types rejected, export strips PIN secrets'
 });
 
 import { createLock } from '../js/lock.js';
-import { readFileSync } from 'node:fs';
+import { seed } from '../js/seed.js';
+import { readFileSync, existsSync } from 'node:fs';
 
 test('UX: أهداف لمس 44px والوضع الليلي ومؤشر الأوفلاين ومساعدات الاستلام والبحث', () => {
   const css = readFileSync(new URL('../css/styles.css', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(sw.includes('salihha-v6'), 'SW cache should be salihha-v6');
+  assert.ok(sw.includes('salihha-v7'), 'SW cache should be salihha-v7');
   assert.match(css, /\.postbtns button\{[^}]*min-height:44px/);
   assert.ok(css.includes('body.dark{'), 'Dark mode tokens missing');
   for (const sym of ['toggle-theme', 'offline-bar', 'check-all', 'clear-search', 'navbadge']) {
@@ -239,4 +240,25 @@ test('تشفير رمز القفل يرفض المعطوب بأمان ولا ي�
   const lock = createLock('test_lock_key');
   assert.equal(await lock.decryptLock(null), null);
   await assert.rejects(() => lock.decryptLock({ iv: '', data: 'abc' }), /INVALID_CIPHER/);
+});
+
+test('جاهزية الديمو والبيع: بيانات seed صالحة وشاملة + ملفات الدليل والفحص', () => {
+  const data = seed();
+  assert.equal(L.validateBackup({ app: 'salihha', data }).ok, true);
+  const tp = L.trueProfit(data);
+  assert.ok(tp.delivered >= 2 && tp.revenue > 0 && tp.profit > 0);
+  const payNonZero = L.paymentBreakdown(data).filter(x => x.total > 0);
+  assert.ok(payNonZero.length >= 3, 'Expected >=3 payment methods in demo');
+  const comms = L.techCommissions(data.jobs, data.users);
+  assert.ok(comms.some(c => c.commission > 0), 'Expected non-zero tech commission in demo');
+  const ratings = L.ratingStats(data.jobs);
+  assert.ok(ratings.count >= 1 && ratings.avg >= 4, 'Expected ratings in demo');
+  assert.equal(L.CHECKLIST.length, 12);
+  assert.ok(L.CHECKLIST.every(item => !item.includes('منتفخة؟') && !item.includes('فيه مياه')));
+  const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  for (const marker of ['exit-portal', 'start-clean', 'shop-phone', 'shop-hours']) {
+    assert.ok(app.includes(marker), 'app.js missing ' + marker);
+  }
+  assert.ok(existsSync(new URL('../docs/دليل-صاحب-المحل.md', import.meta.url)));
+  assert.ok(existsSync(new URL('../docs/قائمة-فحص-الموبايل.md', import.meta.url)));
 });

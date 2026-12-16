@@ -538,7 +538,7 @@ function vMore() {
   <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار والعمولات</h3>
     <table><tr><th>الاسم</th><th>الدور</th><th>عمولة %</th><th>PIN</th></tr>
     ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td>
-      <td>${can('all') && u.role !== 'cashier' ? `<input type="number" min="0" max="100" value="${Number(u.commissionPct) || 0}" data-comm-id="${u.id}" aria-label="نسبة عمولة ${esc(u.name)}" style="min-height:36px;width:72px;padding:4px 8px">` : (u.role !== 'cashier' ? `<span class="num">${Number(u.commissionPct) || 0}%</span>` : '—')}</td>
+      <td>${can('all') && u.role !== 'cashier' ? `<input type="number" min="0" max="100" value="${Number(u.commissionPct) || 0}" data-comm-id="${u.id}" aria-label="نسبة عمولة ${esc(u.name)}" style="min-height:44px;width:76px;padding:6px 8px">` : (u.role !== 'cashier' ? `<span class="num">${Number(u.commissionPct) || 0}%</span>` : '—')}</td>
       <td class="num ltr" aria-label="مخفي">••••</td></tr>`).join('')}</table>
     <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">مفيش PIN افتراضي: كل مستخدم بيختار رقمه أول مرة يبدّل أو يفتح رمز قفل، وبيتحفظ مشفّر (PBKDF2) على الجهاز ده بس — قفل شاشة محلي، مش نظام صلاحيات سيرفر.</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية والتصدير</h3>
@@ -551,21 +551,44 @@ function vMore() {
       <button class="btn small" data-action="export-csv" data-kind="expenses">CSV المصروفات</button>
     </div>
     <p style="color:var(--muted);font-size:.85rem">البيانات عايشة على الجهاز ده (localStorage). صدّر نسخة كل فترة واحفظها برّه الجهاز. رمز قفل أي جهاز مش بيطلع كنص صريح (مشفّر لنفس الجهاز بس)، وأرقام PIN للمستخدمين مش بتطلع في النسخة خالص — بعد الاستيراد كل مستخدم بيختار رقمه من جديد.</p>
-    <button class="btn small danger" data-action="reset-demo">رجوع لبيانات تجريبية جديدة</button></div>
+    <div class="btnrow">
+      <button class="btn small petrol" data-action="start-clean">ابدأ بورشتك فاضية</button>
+      <button class="btn small danger" data-action="reset-demo">رجوع لبيانات تجريبية جديدة</button>
+    </div></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">بيانات الورشة</h3>
     <form class="form" style="gap:10px">
       <div class="field"><label for="shop-name">اسم الورشة (بيظهر في رسائل واتساب)</label><input id="shop-name" type="text" value="${esc(db.shop.name)}"></div>
-      <button class="btn small petrol" data-action="save-shop">حفظ</button></form></div>
+      <div class="cols">
+        <div class="field"><label for="shop-phone">تليفون الورشة (للعميل)</label><input id="shop-phone" type="tel" inputmode="tel" dir="ltr" style="text-align:end" value="${esc(db.shop.phone || '')}" placeholder="01xxxxxxxxx"></div>
+        <div class="field"><label for="shop-hours">مواعيد العمل</label><input id="shop-hours" type="text" value="${esc(db.shop.hours || '')}" placeholder="11 صباحًا – 11 مساءً"></div>
+      </div>
+      <button class="btn small petrol" data-action="save-shop">حفظ بيانات الورشة</button></form></div>
+  <div class="card" style="margin-top:12px">
+    <details class="fold">
+      <summary>دليل صاحب المحل في 60 ثانية</summary>
+      <ol style="margin:8px 0 0;padding-inline-start:20px;line-height:1.75;font-size:.9rem">
+        <li><b>غيّر بيانات محلك:</b> اكتب اسم الورشة ورقمك والمواعيد فوق عشان تظهر في رسائل الواتساب.</li>
+        <li><b>استلم جهاز في دقيقتين:</b> من زر «استلام» اللي تحت سجّل العميل والعطل، علّم على الفحص، وصوّر الجهاز وخُد التوقيع.</li>
+        <li><b>تابِع وحاسِب بوضوح:</b> حرّك الكروت في «الشغل»، ابعت رابط الموافقة أو كود التتبع على واتساب يدويًا، وسجّل القطع والمدفوعات.</li>
+        <li><b>مفيش مصاريف متخبية:</b> التقارير بتحسب الربح الحقيقي بعد تكلفة القطع والمصروفات، وبتنبهك على الأجهزة المنسية 7 و15 و30 يوم.</li>
+        <li><b>ابدأ شغل حقيقي أو احتفظ بنسخة:</b> لما تخلص التجربة دوس «ابدأ بورشتك فاضية»، وصدّر نسخة JSON كل أسبوع.</li>
+      </ol>
+    </details>
+  </div>
   <p class="notice info" style="margin-top:12px"><b>جاهز يبقى أونلاين:</b> كل البيانات في كائن واحد وكل تعديل بيعدي على نقطة حفظ واحدة، وكل تذكرة ليها توكن تتبع/موافقة. الخطوة الجاية عند الرفع: سيرفر + قاعدة بيانات + حسابات حقيقية + إشعارات — التفاصيل في ملف الشرح.</p>`;
 }
 
 /* ---------------- Customer portal (تتبع / موافقة) ---------------- */
 function vPortal(job, mode) {
-  if (!job) return `<div class="portal"><div class="empty"><b>الرابط مش صالح</b>اتأكد إنك فتحت الرابط زي ما وصلك من الورشة بالظبط.</div></div>`;
+  const shopTel = db.shop.phone && db.shop.phone.replace(/\D/g, '')
+    ? `<a class="btn small" href="tel:${esc(db.shop.phone.replace(/[^\d+]/g, ''))}">اتصال بالورشة</a>` : '';
+  const topActions = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+    <button class="btn small" data-action="exit-portal">← رجوع للورشة</button>${shopTel}</div>`;
+  if (!job) return `<div class="portal">${topActions}<div class="empty"><b>الرابط مش صالح</b>اتأكد إنك فتحت الرابط زي ما وصلك من الورشة بالظبط.</div></div>`;
   const t = L.jobTotals(job);
   const flow = ['received', 'diagnosing', 'waiting_approval', 'repairing', 'ready', 'delivered'];
   const idx = Math.max(0, flow.indexOf(job.status === 'waiting_parts' ? 'repairing' : job.status));
-  return `<div class="portal">
+  return `<div class="portal">${topActions}
     <section class="hero"><div class="logo" style="margin:0 auto 8px">${logoSVG}</div>
       <p class="k">${esc(db.shop.name)}</p><p class="big" style="font-size:1.5rem">${esc(job.brand)} ${esc(job.model)}</p>
       <p class="k">رقم التتبع <bdi class="ltr">${job.code}</bdi> · أهلاً ${esc(L.displayName(job.customerName))}</p></section>
@@ -840,7 +863,16 @@ document.addEventListener('click', async e => {
       const label = $('#ex-label').value.trim(), amount = Number($('#ex-amt').value) || 0;
       if (!label || amount <= 0) { toast('اكتب البند ومبلغ أكبر من صفر'); break; }
       db.expenses.unshift({ id: L.uid('exp'), at: nowISO(), label, amount }); save(); render(); toast('اتسجل المصروف'); break; }
-    case 'save-shop': db.shop.name = $('#shop-name').value.trim() || db.shop.name; save(); render(); toast('اتحفظ'); break;
+    case 'save-shop': {
+      const name = $('#shop-name').value.trim();
+      const phone = ($('#shop-phone')?.value || '').trim();
+      const hours = ($('#shop-hours')?.value || '').trim();
+      if (phone && !L.isValidPhoneEG(phone)) { toast('رقم تليفون الورشة مش مصري صحيح — راجعه'); $('#shop-phone')?.focus(); break; }
+      if (name) db.shop.name = name;
+      db.shop.phone = phone;
+      if (hours) db.shop.hours = hours;
+      save(); render(); toast('اتحفظت بيانات الورشة'); break; }
+    case 'exit-portal': location.hash = ''; sheet = null; render(); break;
     case 'switch-user': openPin('switch', { userId: currentUserId }); break;
     case 'change-pin': openPin('verify-change', { userId: currentUserId }); break;
     case 'pin-user': pinState.userId = id; pinState.entered = ''; renderPin(); break;
@@ -881,6 +913,8 @@ document.addEventListener('click', async e => {
         ]), 'text/csv;charset=utf-8');
       }
       toast('نزل ملف CSV'); break; }
+    case 'start-clean': if (confirm('مسح التذاكر والمبيعات والمصروفات التجريبية والبدء بورشتك فاضية؟ (بيانات الورشة والمستخدمين والمخزون بتفضل موجودة)')) {
+      db.jobs = []; db.sales = []; db.expenses = []; cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); toast('جاهز! ابدأ باستلام أول جهاز'); } break;
     case 'reset-demo': if (confirm('هنمسح البيانات الحالية ونرجع لبيانات تجريبية. متأكد؟')) { db = seed(); cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); } break;
   }
 });
