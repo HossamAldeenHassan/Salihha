@@ -21,6 +21,13 @@ export const CHECKLIST = [
 ];
 
 export const money = n => `${Math.round(Number(n) || 0).toLocaleString('en-US')} ج.م`;
+// أرقام كبيرة في عناوين الداشبورد: مختصرة بدون كسور عشان ما تفيضش (الرقم الدقيق في التفاصيل)
+export const moneyCompact = n => { const v = Math.round(Number(n) || 0);
+  return Math.abs(v) < 1000000 ? money(v)
+    : `${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 }).format(v)} ج.م`; };
+// اسم العميل: الأول + العيلة، بدون قصّ بنقط
+export const displayName = name => { const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return w.length <= 2 ? w.join(' ') : `${w[0]} ${w[w.length - 1]}`; };
 export const uid = (p = 'id') => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 // كود تتبع قصير سهل النطق في التليفون (بدون حروف ملخبطه 0/O/1/I)

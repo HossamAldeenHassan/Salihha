@@ -15,9 +15,11 @@ for (const [oldK, newK] of [['mafakk_v1', DB_KEY], ['mafakk_device_key', KEY_KEY
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nowISO = () => new Date().toISOString();
-const fmtDate = iso => iso ? new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) : '—';
+const fmtDate = iso => { const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d)) return '—';
+  return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
 // تاريخ بسياق: النهارده / امبارح / من N يوم (الرقم لوحده مش كفاية)
-const relDate = iso => { if (!iso) return '—'; const d = L.daysBetween(iso, new Date());
+const relDate = iso => { if (!iso || isNaN(new Date(iso))) return '—'; const d = L.daysBetween(iso, new Date());
   return d <= 0 ? 'النهارده' : d === 1 ? 'امبارح' : `من ${d} يوم`; };
 const nonNeg = v => Math.max(0, Number(v) || 0);
 
@@ -46,16 +48,17 @@ let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', shee
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
 
 /* ---------------- Shell ---------------- */
-const statusChip = j => { const s = L.statusOf(j.status); return `<span class="chip" style="color:${s.color}"><i></i>${s.label}</span>`; };
+const statusChip = j => { const s = L.statusOf(j.status); return `<span class="chip" style="color:${s.color};background:color-mix(in srgb, ${s.color} 12%, #fffdf8)"><i></i>${s.label}</span>`; };
+const urgentChip = j => j.priority === 'urgent' && !['delivered','cancelled'].includes(j.status) ? '<span class="chip danger">مستعجل</span>' : '';
 const forgottenChip = j => { const f = L.forgottenTier(j); return f ? `<span class="chip ${f.tier >= 30 ? 'danger' : 'warn'}">${icon('alert', 14)} ${f.label} (${f.days} يوم)</span>` : ''; };
 
 function jobCard(j, compact = false) {
   const t = L.jobTotals(j);
   return `<article class="job" draggable="true" data-drag="${j.id}">
-    <div class="top"><div><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(j.customerName)}</h3>
-    <p class="meta">${esc(j.issue)} · ${esc(techName(j.techId))} · <span title="${fmtDate(j.createdAt)}">${relDate(j.createdAt)}</span>${j.priority === 'urgent' ? ' · <b style="color:var(--danger)">مستعجل</b>' : ''}</p></div>
+    <div class="top"><div><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h3>
+    <p class="meta">${esc(j.issue)} · ${esc(techName(j.techId))} · <span title="${fmtDate(j.createdAt)}">${relDate(j.createdAt)}</span></p></div>
     <span class="code ltr">${esc(j.code)}</span></div>
-    <div class="foot">${statusChip(j)}${forgottenChip(j)}
+    <div class="foot">${statusChip(j)}${urgentChip(j)}${forgottenChip(j)}
       <span class="num"><b>${L.money(t.total)}</b>${t.remaining ? ` · باقي <b style="color:var(--danger)">${L.money(t.remaining)}</b>` : ''}</span></div>
     ${compact ? `<div class="move-row">
       <button data-action="move" data-id="${j.id}" data-dir="-1" aria-label="رجوع مرحلة">‹ السابق</button>
@@ -94,11 +97,11 @@ function vHome() {
   const p = L.trueProfit(db);
   const urgent = open.filter(j => j.priority === 'urgent');
   return `
-  <section class="hero"><p class="k">مبيعات النهارده (إكسسوار) · ${salesCtx}</p>
-    <p class="big num">${L.money(todaySales)}</p>
-    <div class="row"><span class="pill">${open.length} جهاز في الورشة</span>
-    <span class="pill">${ready.length} جاهز للاستلام</span>
-    <span class="pill">${forgotten.length} منسي محتاج متابعة</span>
+  <section class="hero"><p class="k">مبيعات النهارده (إكسسوار)${todaySales ? ` · ${salesCtx}` : ''}</p>
+    <p class="big num" ${todaySales ? `title="${L.money(todaySales)}"` : ''}>${todaySales ? L.moneyCompact(todaySales) : 'لسه مفيش مبيعات'}</p>
+    <div class="row">${open.length ? `<span class="pill">${open.length} جهاز في الورشة</span>` : '<span class="pill">الورشة فاضية — استلم أول جهاز من تحت</span>'}
+    ${ready.length ? `<span class="pill">${ready.length} جاهز للاستلام</span>` : ''}
+    ${forgotten.length ? `<span class="pill">${forgotten.length} منسي محتاج متابعة</span>` : ''}
     ${urgent.length ? `<span class="pill">${urgent.length} مستعجل</span>` : ''}</div></section>
 
   <div class="quick" role="group" aria-label="إجراءات سريعة">
@@ -109,10 +112,10 @@ function vHome() {
   </div>
 
   <div class="grid kpis">
-    ${can('reports') ? `<div class="card kpi primary"><p class="k">${icon('chart', 17)} الربح الحقيقي الكلي</p><p class="v num" style="color:${p.profit >= 0 ? 'var(--petrol)' : 'var(--danger)'}">${L.money(p.profit)}</p><p class="s">إيراد ${L.money(p.revenue)} بعد القطع والمصروفات</p></div>` : ''}
-    <div class="card kpi ${due ? 'alert' : ''}"><p class="k">${icon('clock', 17)} فلوس لسه برّه</p><p class="v num">${L.money(due)}</p><p class="s">متبقي على ${open.length} جهاز مفتوح</p></div>
-    <div class="card kpi"><p class="k">${icon('check', 17)} جاهز للاستلام</p><p class="v num">${ready.length} جهاز</p><p class="s">${oldestReady ? `أقدمهم جاهز ${relDate(oldestReady.readyAt)} (${fmtDate(oldestReady.readyAt)})` : 'مفيش حاجة مستنية العميل'}</p></div>
-    <div class="card kpi ${low.length ? 'alert' : ''}"><p class="k">${icon('box', 17)} مخزون بيخلص</p><p class="v num">${low.length} صنف</p><p class="s">${low.slice(0, 2).map(i => esc(i.name)).join('، ') || 'كله تمام'}</p></div>
+    ${can('reports') ? `<div class="card kpi primary"><p class="k">${icon('chart', 17)} الربح الحقيقي الكلي</p><p class="v num" ${p.revenue ? `title="${L.money(p.profit)}"` : ''} style="color:${p.profit >= 0 ? 'var(--petrol)' : 'var(--danger)'}">${p.revenue ? L.moneyCompact(p.profit) : 'لسه مفيش إيراد'}</p><p class="s">${p.revenue ? `إيراد ${L.money(p.revenue)} بعد القطع والمصروفات` : 'هيظهر بعد أول تسليم أو بيع'}</p></div>` : ''}
+    <div class="card kpi ${due ? 'alert' : ''}"><p class="k">${icon('clock', 17)} فلوس لسه برّه</p><p class="v num" ${due ? `title="${L.money(due)}"` : ''}>${due ? L.moneyCompact(due) : 'مفيش فلوس برّه'}</p><p class="s">${due ? `متبقي على ${open.length} جهاز مفتوح` : 'كل الأجهزة المفتوحة مدفوعة'}</p></div>
+    <div class="card kpi"><p class="k">${icon('check', 17)} جاهز للاستلام</p><p class="v num">${ready.length ? `${ready.length} جهاز` : 'مفيش جاهز'}</p><p class="s">${oldestReady ? `أقدمهم جاهز ${relDate(oldestReady.readyAt)} (${fmtDate(oldestReady.readyAt)})` : 'مفيش حاجة مستنية العميل'}</p></div>
+    <div class="card kpi ${low.length ? 'alert' : ''}"><p class="k">${icon('box', 17)} مخزون بيخلص</p><p class="v num">${low.length ? `${low.length} صنف` : 'المخزون تمام'}</p><p class="s">${low.slice(0, 2).map(i => esc(i.name)).join('، ') || 'مفيش صنف قرب يخلص'}</p></div>
   </div>
 
   ${forgotten.length ? `<div class="section-head"><h2>أجهزة منسية — كلّم أصحابها</h2></div>
@@ -141,8 +144,8 @@ function vJobs() {
     ? `<div class="kanban">${cols.map(s => {
         const items = db.jobs.filter(j => j.status === s.id && match(j));
         return `<section class="kcol" data-drop="${s.id}" aria-label="${s.label}">
-          <h3><span><span style="color:${s.color}">●</span> ${s.label}</span><span class="count num">${items.length}</span></h3>
-          ${items.slice(0, jobsLimit).map(j => jobCard(j, true)).join('') || '<p style="color:var(--muted);text-align:center;padding:18px 6px">فاضي</p>'}
+          <h3><span><span style="color:${s.color}">●</span> ${s.label}</span>${items.length ? `<span class="count num">${items.length}</span>` : ''}</h3>
+          ${items.slice(0, jobsLimit).map(j => jobCard(j, true)).join('') || '<p style="color:var(--muted);text-align:center;padding:16px 8px">مفيش أجهزة هنا — اسحب تذكرة للمرحلة دي أو استلم جهاز جديد</p>'}
           ${items.length > jobsLimit ? `<p style="color:var(--muted);text-align:center">+ ${items.length - jobsLimit} تذكرة تانية في المرحلة دي</p>` : ''}
         </section>`; }).join('')}</div>
        ${db.jobs.some(j => match(j) && db.jobs.filter(x => x.status === j.status && match(x)).length > jobsLimit) ? '<button class="btn block" data-action="jobs-more">عرض المزيد</button>' : ''}`
@@ -188,7 +191,7 @@ function vIntake() {
   if (step === 1) body = `<div class="cols">
     <div class="field"><label for="f-name">اسم العميل *</label><input id="f-name" type="text" autocomplete="name" value="${esc(d.customerName)}" data-draft="customerName" placeholder="مثال: أحمد سمير"></div>
     <div class="field"><label for="f-phone">رقم الموبايل (واتساب) *</label><input id="f-phone" type="tel" inputmode="tel" dir="ltr" style="text-align:end" value="${esc(d.phone)}" data-draft="phone" placeholder="01xxxxxxxxx">
-      <p class="hint" id="phone-hint">${d.phone && !L.isValidPhoneEG(d.phone) ? '⚠️ الرقم شكله مش مصري صحيح — راجعه' : 'هنبعت عليه حالة الجهاز وعرض السعر'}</p></div>
+      <p class="hint" id="phone-hint">${d.phone && !L.isValidPhoneEG(d.phone) ? 'الرقم شكله مش مصري صحيح — راجعه' : 'هنبعت عليه حالة الجهاز وعرض السعر'}</p></div>
     <div class="field"><label for="f-brand">الشركة</label><input id="f-brand" type="text" list="brands" value="${esc(d.brand)}" data-draft="brand" placeholder="iPhone / Samsung…">
       <datalist id="brands"><option>iPhone</option><option>Samsung</option><option>Xiaomi</option><option>Oppo</option><option>Realme</option><option>Honor</option><option>Vivo</option><option>Huawei</option><option>Infinix</option></datalist></div>
     <div class="field"><label for="f-model">الموديل *</label><input id="f-model" type="text" value="${esc(d.model)}" data-draft="model" placeholder="11 / A52 / Note 11"></div>
@@ -197,7 +200,7 @@ function vIntake() {
     <div class="field"><label for="f-issue">العطل زي ما العميل قاله *</label><textarea id="f-issue" data-draft="issue" placeholder="مثال: الشاشة مكسورة من وقعة، اللمس بيعلّق فوق">${esc(d.issue)}</textarea></div>
     <div class="cols"><div class="field"><label for="f-acc">إكسسوار مع الجهاز</label><input id="f-acc" type="text" value="${esc(d.accessories)}" data-draft="accessories"></div>
     <div class="field"><label for="f-pri">الأولوية</label><select id="f-pri" data-draft="priority"><option value="normal" ${d.priority === 'normal' ? 'selected' : ''}>عادية</option><option value="urgent" ${d.priority === 'urgent' ? 'selected' : ''}>مستعجل — العميل مستني</option></select></div></div>
-    <button class="btn primary block" data-action="intake-next">التالي: الفحص والصور</button>`;
+    <button class="btn petrol block" data-action="intake-next">التالي: الفحص والصور</button>`;
   if (step === 2) body = `
     <p class="notice info">علّم على اللي شغال فعلًا قدام العميل. اللي مش متعلّم = كان بايظ قبل الاستلام، وده بيحميك من الخلافات.</p>
     <div class="checkgrid">${L.CHECKLIST.map((c, i) => `<label class="checkitem"><input type="checkbox" data-check="${i}" ${d.checklist[i] ? 'checked' : ''}>${c}</label>`).join('')}</div>
@@ -206,7 +209,7 @@ function vIntake() {
         <input type="file" accept="image/*" capture="environment" data-photo="${i}" aria-label="صورة ${i + 1}"></label>`).join('')}</div>
       <p class="hint">الصور بتتصغّر وبتتخزن على الجهاز ده بس. في النسخة الأونلاين هتترفع على تخزين سحابي.</p></div>
     <div class="field"><label for="f-cond">ملاحظات حالة إضافية</label><input id="f-cond" type="text" value="${esc(d.conditionNotes)}" data-draft="conditionNotes" placeholder="خدش في الضهر، جراب مع الجهاز…"></div>
-    <div class="btnrow"><button class="btn" data-action="intake-back">رجوع</button><button class="btn primary" data-action="intake-next">التالي: التوقيع</button></div>`;
+    <div class="btnrow"><button class="btn" data-action="intake-back">رجوع</button><button class="btn petrol" data-action="intake-next">التالي: التوقيع</button></div>`;
   if (step === 3) body = `
     <div class="field"><label for="f-lock">رمز قفل الجهاز (لو العميل وافق يسيبه)</label>
       <input id="f-lock" type="password" autocomplete="off" value="${esc(d.lock)}" data-draft="lock" placeholder="PIN أو نمط — اختياري">
@@ -266,12 +269,13 @@ function openJobSheet(id, justCreated = false) {
   const unchecked = L.CHECKLIST.filter((_, i) => !j.checklist?.[i]);
   sheet = `<div class="sheet-wrap" data-action="sheet-bg"><section class="sheet" role="dialog" aria-modal="true" aria-label="تفاصيل التذكرة ${j.code}">
     <div class="grab"></div>
-    <div class="sheet-head"><div style="flex:1"><h2>${esc(j.brand)} ${esc(j.model)} — ${esc(j.customerName)}</h2>
+    <div class="sheet-head"><div style="flex:1"><h2>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h2>
       <p style="margin:4px 0 0">${statusChip(j)} ${forgottenChip(j)} <span class="code ltr">${j.code}</span></p></div>
       <button class="iconbtn" data-action="close-sheet" aria-label="إغلاق">✕</button></div>
     ${justCreated ? `<p class="notice ok">التذكرة جاهزة. ادي العميل الكود أو صوّر الـQR، وابعتله رسالة الاستلام واتساب.</p>` : ''}
 
     <div class="card" style="margin-bottom:12px"><dl class="kv">
+      <dt>العميل</dt><dd>${esc(j.customerName)}</dd>
       <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)}</dd>
       <dt>العطل</dt><dd>${esc(j.issue)}</dd>
       ${j.imei ? `<dt>IMEI</dt><dd class="ltr num">${esc(j.imei)}</dd>` : ''}
@@ -314,7 +318,7 @@ function openJobSheet(id, justCreated = false) {
         <dt>الإجمالي</dt><dd class="num">${L.money(t.total)}</dd>
         <dt>المتبقي</dt><dd class="num" style="color:${t.remaining ? 'var(--danger)' : 'var(--ok)'}">${L.money(t.remaining)}</dd>
         ${can('reports') ? `<dt>ربح التذكرة</dt><dd class="num">${L.money(t.profit)} <span style="color:var(--muted);font-weight:600">(بعد تكلفة القطع ${L.money(t.partsCost)})</span></dd>` : ''}
-        <dt>حالة الموافقة</dt><dd>${{ none: 'لسه ما اتبعتش عرض سعر', pending: 'مستني رد العميل', approved: 'العميل وافق', declined: 'العميل رفض' }[j.quoteState]}</dd>
+        <dt>حالة الموافقة</dt><dd><span class="chip ${{ none: '', pending: 'warn', approved: 'ok', declined: 'danger' }[j.quoteState] || ''}">${{ none: 'لسه ما اتبعتش عرض سعر', pending: 'مستني رد العميل', approved: 'العميل وافق', declined: 'العميل رفض' }[j.quoteState] || '—'}</span></dd>
       </dl>
       <div class="btnrow" style="margin-top:12px">
         <button class="btn small" data-action="send-quote" data-id="${j.id}">إنشاء رابط موافقة</button>
@@ -364,7 +368,7 @@ function vPOS() {
       <button class="linkbtn" data-action="cart-remove" data-i="${i}">حذف</button></span></div>`).join('')
       + `<div class="cartline" style="font-size:1.1rem"><span>الإجمالي</span><span class="num">${L.money(total)}</span></div>
          <button class="btn primary block" style="margin-top:12px" data-action="checkout">إتمام البيع — ${L.money(total)}</button>`
-      : '<p style="color:var(--muted);margin:0">السلة فاضية.</p>'}
+      : '<p style="color:var(--muted);margin:0">السلة فاضية — دوس على صنف فوق عشان تبدأ البيع.</p>'}
   </div>
   ${db.sales.length ? `<div class="section-head"><h2>آخر المبيعات</h2></div>${db.sales.slice(0, 5).map(s =>
     `<div class="itemrow"><div class="grow"><h3>${s.items.map(i => `${esc(i.name)} ×${i.qty}`).join('، ')}</h3><p>${fmtDate(s.at)}</p></div><b class="num">${L.money(s.total)}</b></div>`).join('')}` : ''}`;
@@ -414,7 +418,7 @@ function vReports() {
     + db.sales.filter(s => inPrev7(s.at)).reduce((s, x) => s + x.total, 0);
   const warranties = db.jobs.map(j => ({ j, w: L.warrantyState(j) })).filter(x => x.w);
   return `<h2 class="view-title">التقارير</h2><p class="view-sub">الربح الحقيقي بعد تكلفة القطع والمصروفات — مش بس اللي دخل الكاش.</p>
-  <section class="hero"><p class="k">الربح الحقيقي الكلي</p><p class="big num">${L.money(p.profit)}</p>
+  <section class="hero"><p class="k">الربح الحقيقي الكلي</p><p class="big num" ${p.revenue ? `title="${L.money(p.profit)}"` : ''}>${p.revenue ? L.moneyCompact(p.profit) : 'لسه مفيش إيراد'}</p>
     <div class="row"><span class="pill">إيراد ${L.money(p.revenue)}</span><span class="pill">تكلفة قطع وبضاعة ${L.money(p.cogs)}</span><span class="pill">مصروفات ${L.money(p.expenses)}</span></div>
     <p class="k" style="margin-top:10px">إيراد آخر 7 أيام ${L.money(rev7)} · الـ7 اللي قبلهم ${L.money(revPrev7)}</p></section>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 4px">تفصيل الربح</h3><table>
@@ -425,20 +429,20 @@ function vReports() {
     <tr><td>مصروفات تشغيل</td><td class="num">− ${L.money(p.expenses)}</td></tr>
     <tr><th>الصافي</th><th class="num">${L.money(p.profit)}</th></tr></table></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0">إيراد آخر 7 أيام</h3>
-    <div class="bars">${days.map(d => `<div class="bar ${d.today ? 'today' : ''}"><span class="num">${d.rev ? Math.round(d.rev) : ''}</span><i style="height:${Math.max(3, d.rev / max * 78)}%"></i><span>${d.label}</span></div>`).join('')}</div></div>
+    <div class="bars">${days.map(d => `<div class="bar ${d.today ? 'today' : ''}"><span class="num">${d.rev ? L.moneyCompact(d.rev).replace(' ج.م', '') : ''}</span><i style="height:${Math.max(3, d.rev / max * 78)}%"></i><span>${d.label}</span></div>`).join('')}</div></div>
   <div class="section-head"><h2>أداء الفنيين</h2></div>
   ${techs.map(({ u, open, done, profit, mins }) => `<div class="itemrow"><div class="grow"><h3>${esc(u.name)}</h3>
-    <p>مفتوح ${open} · اتسلّم ${done} · وقت شغل ${L.fmtDuration(mins)}</p></div><b class="num">${L.money(profit)}</b></div>`).join('')}
+    <p>${[open ? `مفتوح ${open}` : '', done ? `اتسلّم ${done}` : '', mins ? `وقت شغل ${L.fmtDuration(mins)}` : ''].filter(Boolean).join(' · ') || 'لسه مفيش شغل متسجل'}</p></div><b class="num">${L.money(profit)}</b></div>`).join('')}
   <div class="section-head"><h2>المصروفات</h2></div>
-  ${db.expenses.map(e => `<div class="itemrow"><div class="grow"><h3>${esc(e.label)}</h3><p>${fmtDate(e.at)}</p></div><b class="num">− ${L.money(e.amount)}</b></div>`).join('')}
+  ${db.expenses.length ? db.expenses.map(e => `<div class="itemrow"><div class="grow"><h3>${esc(e.label)}</h3><p>${fmtDate(e.at)}</p></div><b class="num">− ${L.money(e.amount)}</b></div>`).join('') : '<div class="empty"><b>مفيش مصروفات متسجلة</b>ضيف أول مصروف من النموذج اللي تحت عشان الربح الحقيقي يبقى دقيق.</div>'}
   <form class="form card" style="margin-top:12px" onsubmit="return false"><h3 style="margin:0">إضافة مصروف</h3>
     <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px">
       <div class="field"><label for="ex-label">البند</label><input id="ex-label" type="text" placeholder="إيجار / كهرباء / مواصلات"></div>
       <div class="field"><label for="ex-amt">المبلغ</label><input id="ex-amt" type="number" inputmode="numeric" min="0"></div></div>
     <button class="btn petrol block" data-action="add-expense">حفظ المصروف</button></form>
   <div class="section-head"><h2>الضمانات</h2></div>
-  ${warranties.length ? warranties.map(({ j, w }) => `<div class="itemrow"><div class="grow"><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(j.customerName)}</h3>
-    <p>${j.code} · ${w.active ? `ضمان شغال، باقي ${w.daysLeft} يوم` : 'الضمان انتهى'}</p></div>
+  ${warranties.length ? warranties.map(({ j, w }) => `<div class="itemrow"><div class="grow"><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h3>
+    <p>${esc(j.code)} · ${w.active ? `ضمان شغال، باقي ${w.daysLeft} يوم` : 'الضمان انتهى'}</p></div>
     <span class="chip ${w.active ? 'ok' : 'danger'}">${w.active ? 'شغال' : 'منتهي'}</span></div>`).join('')
     : '<div class="empty"><b>مفيش ضمانات لسه</b>بتظهر هنا بعد تسليم أي جهاز.</div>'}`;
 }
@@ -450,7 +454,7 @@ function vMore() {
   if (moreSub === 'reports') return vReports();
   return `<h2 class="view-title">المزيد</h2><p class="view-sub">المخزون والتقارير والنسخ الاحتياطي وإعدادات الورشة.</p>
   <div class="menu-list">
-    <button data-action="goto" data-view="more" data-sub="inventory">${icon('box')}<span>المخزون<small>${db.inventory.filter(L.isLowStock).length} صنف منخفض · قيمة ${L.money(L.stockValue(db.inventory))}</small></span></button>
+    <button data-action="goto" data-view="more" data-sub="inventory">${icon('box')}<span>المخزون<small>${db.inventory.filter(L.isLowStock).length ? `${db.inventory.filter(L.isLowStock).length} صنف منخفض · ` : ''}قيمة المخزون ${L.moneyCompact(L.stockValue(db.inventory))}</small></span></button>
     <button data-action="goto" data-view="more" data-sub="reports">${icon('chart')}<span>التقارير والربح الحقيقي<small>${can('reports') ? 'صافي ' + L.money(L.trueProfit(db).profit) : 'للمالك بس'}</small></span></button>
     <button data-action="switch-user">${icon('users')}<span>تبديل المستخدم<small>الحالي: ${esc(me().name)} — الدخول برقم سري PIN</small></span></button>
   </div>
@@ -479,7 +483,7 @@ function vPortal(job, mode) {
   return `<div class="portal">
     <section class="hero"><div class="logo" style="margin:0 auto 8px">${logoSVG}</div>
       <p class="k">${esc(db.shop.name)}</p><p class="big" style="font-size:1.5rem">${esc(job.brand)} ${esc(job.model)}</p>
-      <p class="k">رقم التتبع <bdi class="ltr">${job.code}</bdi> · أهلاً ${esc(job.customerName)}</p></section>
+      <p class="k">رقم التتبع <bdi class="ltr">${job.code}</bdi> · أهلاً ${esc(L.displayName(job.customerName))}</p></section>
     <div class="card" style="margin-top:14px"><h3 style="margin:0 0 12px">حالة جهازك: ${L.statusOf(job.status).label}</h3>
       <div class="progress" role="progressbar" aria-valuenow="${Math.round((idx + 1) / flow.length * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(idx + 1) / flow.length * 100}%"></i></div>
       <ol class="timeline" style="margin-top:16px">${flow.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'now' : ''}"><span class="tdot"></span><b>${L.statusOf(s).label}</b></li>`).join('')}</ol></div>
