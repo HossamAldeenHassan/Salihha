@@ -102,8 +102,8 @@ function shell(content) {
   <main id="main">${offline ? '<div class="offline-bar" role="status">أنت تعمل أوفلاين — كل بياناتك محفوظة بأمان على هذا الجهاز</div>' : ''}${content}</main>
   <nav class="bottomnav" aria-label="التنقل الرئيسي">${nav.map(([v, label, ic]) =>
     v === 'intake'
-      ? `<button class="fab" data-action="nav" data-view="intake" aria-label="استلام جهاز جديد">${icon(ic)}<span>${label}</span></button>`
-      : `<button data-action="nav" data-view="${v}" ${view === v ? 'aria-current="page"' : ''}>${v === 'pos' && cartCount ? `<span class="navbadge">${cartCount}</span>` : ''}${icon(ic)}<span>${label}</span></button>`).join('')}
+      ? `<button type="button" class="fab" data-action="nav" data-view="intake" aria-label="استلام جهاز جديد">${icon(ic)}<span>${label}</span></button>`
+      : `<button type="button" data-action="nav" data-view="${v}" ${view === v ? 'aria-current="page"' : ''}>${v === 'pos' && cartCount ? `<span class="navbadge">${cartCount}</span>` : ''}${icon(ic)}<span>${label}</span></button>`).join('')}
   </nav>${sheet || ''}`;
 }
 
@@ -721,7 +721,7 @@ function render(keepSheet = false) {
     return;
   }
   const views = { home: vHome, jobs: vJobs, intake: vIntake, pos: vPOS, more: vMore };
-  $('#app').innerHTML = shell((views[view] || vHome)());
+  try { $('#app').innerHTML = shell((views[view] || vHome)()); } catch (err) { console.error(err); if (view === 'jobs') { jobsMode = 'list'; $('#app').innerHTML = shell(vJobs()); } else { view = 'home'; $('#app').innerHTML = shell(vHome()); } }
   const qr = $('#qr');
   if (qr) { const m = document.querySelector('.sheet .code'); const job = db.jobs.find(j => j.code === (m || {}).textContent); if (job) drawQR(qr, trackURL(job).length <= 100 ? trackURL(job) : job.code); }
   if (view === 'intake' && intakeStep === 3) initSignature();

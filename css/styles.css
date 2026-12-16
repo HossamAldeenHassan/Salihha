@@ -47,11 +47,11 @@ main{max-width:1080px;margin:0 auto;padding:var(--s4) var(--s4) calc(var(--nav-h
 .view-sub{color:var(--muted);margin:0 0 14px;font-size:.92rem}
 
 .bottomnav{position:fixed;inset-inline:0;bottom:0;z-index:40;background:var(--surface);border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 76px 1fr 1fr;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -6px 24px rgba(18,33,31,.08)}
-.bottomnav button{background:none;border:0;min-height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.78rem;font-weight:700;color:var(--muted);position:relative}
+.bottomnav button{position:relative;z-index:2;touch-action:manipulation;-webkit-tap-highlight-color:transparent;background:none;border:0;min-height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.78rem;font-weight:700;color:var(--muted);position:relative}
 .bottomnav button svg{width:24px;height:24px}
 .bottomnav button[aria-current="page"]{color:var(--petrol)}
 .bottomnav button[aria-current="page"]::before{content:"";position:absolute;top:0;width:34px;height:4px;border-radius:0 0 6px 6px;background:var(--copper)}
-.fab{align-self:center;justify-self:center;width:60px;height:60px;min-height:60px!important;border-radius:50%!important;background:var(--copper)!important;color:#fff!important;box-shadow:0 8px 20px rgba(194,87,27,.4);margin-top:-26px;border:4px solid var(--bg)!important}
+.fab{z-index:1!important;align-self:center;justify-self:center;width:60px;height:60px;min-height:60px!important;border-radius:50%!important;background:var(--copper)!important;color:#fff!important;box-shadow:0 8px 20px rgba(194,87,27,.4);margin-top:-26px;border:4px solid var(--bg)!important}
 .fab svg{width:28px!important;height:28px!important}
 .fab span{font-size:.68rem}
 
@@ -221,3 +221,5 @@ body.dark{--ink:#f3eee4;--muted:#a9bbb7;--bg:#0e1716;--surface:#162321;--surface
 body.dark input,body.dark select,body.dark textarea,body.dark .checkitem,body.dark .pinpad button,body.dark .qtyctl button{background:#1b2b28;color:var(--ink)}
 body.dark .kcol{background:rgba(22,35,33,.72)}
 body.dark .qrbox,body.dark canvas.sig{background:#fff;color:#12211f}
+
+.bottomnav button svg,.bottomnav button span{pointer-events:none}
