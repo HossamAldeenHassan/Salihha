@@ -80,6 +80,10 @@ export function normalizePhoneEG(raw = '') {
   return d;
 }
 export const isValidPhoneEG = raw => /^20(10|11|12|15)\d{8}$/.test(normalizePhoneEG(raw));
+export const DEMO_PHONE = '01000000000';
+export const isDemoPhone = raw => normalizePhoneEG(raw) === '201000000000';
+const LEGACY_DEMO_PHONES = new Set(['01012345678','01123456789','01234567890','01555667788','01098765432','01144556677','01277889900','01033445566','01512349876','01199887766','01012340000']);
+export const sanitizeDemoPhones = db => { if(!db||typeof db!=='object') return db; for(const j of db.jobs||[]) if(LEGACY_DEMO_PHONES.has(String(j.phone||'').replace(/\D/g,''))) j.phone=DEMO_PHONE; if(db.shop&&LEGACY_DEMO_PHONES.has(String(db.shop.phone||'').replace(/\D/g,''))) db.shop.phone=DEMO_PHONE; return db; };
 
 export const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / 86400000);
 
@@ -281,7 +285,7 @@ export function waTemplate(kind, job, shop = 'ورشة صَلِّحها') {
   };
   return map[kind] || base;
 }
-export const waLink = (phone, text) => `https://wa.me/${normalizePhoneEG(phone)}?text=${encodeURIComponent(text)}`;
+export const waLink = (phone, text) => isDemoPhone(phone) ? '#demo-phone' : `https://wa.me/${normalizePhoneEG(phone)}?text=${encodeURIComponent(text)}`;
 
 export function fmtDuration(sec) {
   sec = Math.max(0, Math.floor(sec || 0));

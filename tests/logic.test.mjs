@@ -188,7 +188,7 @@ test('UX: أهداف لمس 44px والوضع الليلي ومؤشر الأوف
   const css = readFileSync(new URL('../css/styles.css', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(sw.includes('salihha-v7'), 'SW cache should be salihha-v7');
+  assert.ok(sw.includes('salihha-v8'), 'SW cache should be salihha-v8');
   assert.match(css, /\.postbtns button\{[^}]*min-height:44px/);
   assert.ok(css.includes('body.dark{'), 'Dark mode tokens missing');
   for (const sym of ['toggle-theme', 'offline-bar', 'check-all', 'clear-search', 'navbadge']) {
@@ -262,3 +262,5 @@ test('جاهزية الديمو والبيع: بيانات seed صالحة وش�
   assert.ok(existsSync(new URL('../docs/دليل-صاحب-المحل.md', import.meta.url)));
   assert.ok(existsSync(new URL('../docs/قائمة-فحص-الموبايل.md', import.meta.url)));
 });
+
+test('demo phones are impossible and WhatsApp disabled',()=>{assert.equal(L.DEMO_PHONE,'01000000000');assert.ok(L.isDemoPhone('01000000000'));assert.equal(L.waLink('01000000000','x'),'#demo-phone');const db=L.sanitizeDemoPhones({jobs:[{phone:'01144556677'}],shop:{phone:'01012340000'}});assert.equal(db.jobs[0].phone,'01000000000');assert.equal(db.shop.phone,'01000000000')});

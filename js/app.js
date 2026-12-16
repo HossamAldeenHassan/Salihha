@@ -41,7 +41,7 @@ const downloadTextFile = (name, text, mime) => {
   aEl.download = name; aEl.click(); URL.revokeObjectURL(aEl.href);
 };
 
-function normalizeDb(d) {
+function normalizeDb(d) { d = L.sanitizeDemoPhones(d);
   if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return seed();
   const missing = !d.shop || !Array.isArray(d.users) || !d.users.length || !Array.isArray(d.sales) || !Array.isArray(d.expenses);
   if (!missing) return d;
@@ -85,8 +85,8 @@ function jobCard(j, compact = false) {
       <button data-action="open-job" data-id="${j.id}">التفاصيل</button>
       <button class="next" data-action="move" data-id="${j.id}" data-dir="1">التالي ›</button></div>`
     : `<div class="move-row"><button data-action="open-job" data-id="${j.id}">فتح التذكرة</button>
-      ${j.phone && j.phone.replace(/\D/g, '') ? `<a class="btn small" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}
-      <a class="btn small wa" style="flex:1" target="_blank" rel="noopener noreferrer" href="${L.waLink(j.phone, L.waTemplate(j.status === 'ready' ? 'ready' : 'received', j, db.shop.name))}">واتساب</a></div>`}
+      ${j.phone && !L.isDemoPhone(j.phone) ? `<a class="btn small" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}
+      <a class="btn small wa" style="flex:1" target="_blank" rel="noopener noreferrer" aria-disabled="${L.isDemoPhone(j.phone)}" title="${L.isDemoPhone(j.phone) ? 'رقم تجريبي — واتساب معطل' : 'واتساب'}" href="${L.waLink(j.phone, L.waTemplate(j.status === 'ready' ? 'ready' : 'received', j, db.shop.name))}">واتساب</a></div>`}
   </article>`;
 }
 
@@ -315,7 +315,7 @@ function openJobSheet(id, justCreated = false) {
 
     <div class="card" style="margin-bottom:12px"><dl class="kv">
       <dt>العميل</dt><dd>${esc(j.customerName)}</dd>
-      <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)} ${j.phone && j.phone.replace(/\D/g, '') ? `<a class="btn small" style="margin-inline-start:8px" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}</dd>
+      <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)} ${j.phone && !L.isDemoPhone(j.phone) ? `<a class="btn small" style="margin-inline-start:8px" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}</dd>
       <dt>العطل</dt><dd>${esc(j.issue)}</dd>
       ${j.imei ? `<dt>IMEI</dt><dd class="ltr num">${esc(j.imei)}</dd>` : ''}
       <dt>الفني</dt><dd>${esc(techName(j.techId))}</dd>
@@ -395,7 +395,7 @@ function openJobSheet(id, justCreated = false) {
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">رسائل واتساب جاهزة (إرسال يدوي)</h3>
       <div class="btnrow">${[['received', 'استلام'], ['quote', 'عرض سعر'], ['ready', 'جاهز'], ['forgotten', 'تذكير منسي']].map(([k, label]) =>
-        `<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="${L.waLink(j.phone, L.waTemplate(k, j, db.shop.name))}">${label}</a>`).join('')}</div>
+        `<a class="btn small wa" target="_blank" rel="noopener noreferrer" aria-disabled="${L.isDemoPhone(j.phone)}" title="${L.isDemoPhone(j.phone) ? 'رقم تجريبي — واتساب معطل' : 'واتساب'}" href="${L.waLink(j.phone, L.waTemplate(k, j, db.shop.name))}">${label}</a>`).join('')}</div>
       <p class="hint" style="color:var(--muted);font-size:.82rem">الزر بيفتح واتساب بالرسالة مكتوبة — إنت اللي بتدوس إرسال. مفيش إرسال تلقائي ولا تكلفة API.</p></div>
 
     ${j.lockCipher ? `<div class="notice warn" style="margin-bottom:12px">فيه رمز قفل متخزن مشفّر للجهاز ده.
@@ -580,7 +580,7 @@ function vMore() {
 
 /* ---------------- Customer portal (تتبع / موافقة) ---------------- */
 function vPortal(job, mode) {
-  const shopTel = db.shop.phone && db.shop.phone.replace(/\D/g, '')
+  const shopTel = db.shop.phone && !L.isDemoPhone(db.shop.phone)
     ? `<a class="btn small" href="tel:${esc(db.shop.phone.replace(/[^\d+]/g, ''))}">اتصال بالورشة</a>` : '';
   const topActions = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
     <button class="btn small" data-action="exit-portal">← رجوع للورشة</button>${shopTel}</div>`;

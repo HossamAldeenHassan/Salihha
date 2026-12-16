@@ -33,7 +33,7 @@ export function seed() {
 
   const jobs = [
     mk({
-      customerName: 'أحمد سمير', phone: '01012345678', brand: 'iPhone', model: '11', imei: '356982104451209',
+      customerName: 'أحمد سمير', phone: '01000000000', brand: 'iPhone', model: '11', imei: '356982104451209',
       issue: 'الشاشة مكسورة واللمس بيعلّق فوق', accessories: 'جراب شفاف',
       conditionNotes: 'خدش بسيط في الفريم الجانبي', checklist: screenBroken,
       status: 'repairing', techId: 'u_tech', createdAt: daysAgo(1),
@@ -49,7 +49,7 @@ export function seed() {
       ],
     }),
     mk({
-      customerName: 'منى خالد', phone: '01123456789', brand: 'Samsung', model: 'A52',
+      customerName: 'منى خالد', phone: '01000000000', brand: 'Samsung', model: 'A52',
       issue: 'الجهاز بيفصل لوحده عند 30% بطارية', priority: 'urgent',
       status: 'diagnosing', techId: 'u_tech', createdAt: daysAgo(0),
       internalNotes: 'اختبار سحب الباور سبلاي — احتمال آيسي شحن أو بطارية',
@@ -57,7 +57,7 @@ export function seed() {
       history: [{ at: daysAgo(0), text: 'تم استلام الجهاز بحالة مستعجل' }, { at: daysAgo(0), text: 'بدأ الفني كريم الفحص' }],
     }),
     mk({
-      customerName: 'عمر فاروق', phone: '01234567890', brand: 'Xiaomi', model: 'Note 11',
+      customerName: 'عمر فاروق', phone: '01000000000', brand: 'Xiaomi', model: 'Note 11',
       issue: 'البطارية بتنفد بسرعة والشحن بطيء',
       checklist: { ...allOk, 5: false, 9: false },
       status: 'waiting_approval', techId: 'u_owner', createdAt: daysAgo(2),
@@ -68,7 +68,7 @@ export function seed() {
       history: [{ at: daysAgo(2), text: 'تم الاستلام' }, { at: daysAgo(1), text: 'اتبعت عرض سعر 700 ج.م للعميل' }],
     }),
     mk({
-      customerName: 'هبة محمود', phone: '01555667788', brand: 'iPhone', model: '12',
+      customerName: 'هبة محمود', phone: '01000000000', brand: 'iPhone', model: '12',
       issue: 'تغيير بطارية (صحة البطارية 71%)', checklist: { ...allOk, 9: false },
       postChecklist: { 0: 'ok', 1: 'ok', 4: 'ok', 5: 'ok', 9: 'ok' },
       status: 'ready', techId: 'u_tech', createdAt: daysAgo(11), readyAt: daysAgo(8),
@@ -83,7 +83,7 @@ export function seed() {
       ],
     }),
     mk({
-      customerName: 'يوسف ناصر', phone: '01098765432', brand: 'Realme', model: 'C55',
+      customerName: 'يوسف ناصر', phone: '01000000000', brand: 'Realme', model: 'C55',
       issue: 'سوكيت الشحن بايظ وبيفصل مع الكابل', checklist: { ...allOk, 5: false },
       postChecklist: { 5: 'ok', 4: 'ok' },
       status: 'ready', techId: 'u_owner', createdAt: daysAgo(20), readyAt: daysAgo(16),
@@ -93,7 +93,7 @@ export function seed() {
       history: [{ at: daysAgo(20), text: 'تم الاستلام' }, { at: daysAgo(16), text: 'جاهز للاستلام' }],
     }),
     mk({
-      customerName: 'كريم عادل', phone: '01144556677', brand: 'Oppo', model: 'A78',
+      customerName: 'كريم عادل', phone: '01000000000', brand: 'Oppo', model: 'A78',
       issue: 'السماعة الخارجية صوتها واطي', checklist: { ...allOk, 4: false },
       postChecklist: { 4: 'ok', 8: 'ok' },
       status: 'ready', techId: 'u_tech', createdAt: daysAgo(40), readyAt: daysAgo(33),
@@ -103,7 +103,7 @@ export function seed() {
       history: [{ at: daysAgo(40), text: 'تم الاستلام' }, { at: daysAgo(33), text: 'جاهز للاستلام (منسي)' }],
     }),
     mk({
-      customerName: 'نورهان سامي', phone: '01277889900', brand: 'iPhone', model: '11',
+      customerName: 'نورهان سامي', phone: '01000000000', brand: 'iPhone', model: '11',
       issue: 'تغيير شاشة كاملة أصلية', checklist: screenBroken,
       postChecklist: { 0: 'ok', 1: 'ok', 2: 'ok', 3: 'ok', 4: 'ok', 5: 'ok', 6: 'ok', 7: 'ok', 8: 'ok' },
       status: 'delivered', techId: 'u_tech', createdAt: daysAgo(6), readyAt: daysAgo(4), deliveredAt: daysAgo(3),
@@ -120,7 +120,7 @@ export function seed() {
       ],
     }),
     mk({
-      customerName: 'محمود رضا', phone: '01033445566', brand: 'Samsung', model: 'A32',
+      customerName: 'محمود رضا', phone: '01000000000', brand: 'Samsung', model: 'A32',
       issue: 'مش بيشحن نهائيًا', checklist: { ...allOk, 5: false },
       postChecklist: { 5: 'ok', 7: 'ok' },
       status: 'delivered', techId: 'u_owner', createdAt: daysAgo(3), readyAt: daysAgo(2), deliveredAt: daysAgo(1),
@@ -132,7 +132,7 @@ export function seed() {
       history: [{ at: daysAgo(3), text: 'تم الاستلام' }, { at: daysAgo(1), text: 'تم التسليم للعميل' }],
     }),
     mk({
-      customerName: 'دينا وليد', phone: '01512349876', brand: 'Honor', model: 'X8',
+      customerName: 'دينا وليد', phone: '01000000000', brand: 'Honor', model: 'X8',
       issue: 'كاميرا خلفية مهزوزة وبتفصل الفوكس', checklist: { ...allOk, 3: false },
       status: 'waiting_parts', techId: 'u_tech', createdAt: daysAgo(4),
       labor: 250, quoteState: 'approved',
@@ -141,7 +141,7 @@ export function seed() {
       history: [{ at: daysAgo(4), text: 'تم الاستلام' }, { at: daysAgo(3), text: 'في انتظار وصول قطعة الغيار' }],
     }),
     mk({
-      customerName: 'طارق حسن', phone: '01199887766', brand: 'iPhone', model: 'XR',
+      customerName: 'طارق حسن', phone: '01000000000', brand: 'iPhone', model: 'XR',
       issue: 'Face ID مش شغال بعد خبطة خفيفة', checklist: { ...allOk, 6: false, 10: false },
       status: 'received', techId: 'u_owner', createdAt: daysAgo(0),
       customerNotes: 'جهازك دخل الاستلام وبانتظار دور الفحص اليوم.',
@@ -164,7 +164,7 @@ export function seed() {
   ];
 
   return {
-    shop: { name: 'ورشة صَلِّحها', phone: '01012340000', hours: '11 صباحًا – 11 مساءً' },
+    shop: { name: 'ورشة صَلِّحها', phone: '01000000000', hours: '11 صباحًا – 11 مساءً' },
     users, inventory: inv, jobs, sales, expenses,
   };
 }
