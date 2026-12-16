@@ -2,8 +2,12 @@
 // البيانات محلية في localStorage. البنية جاهزة تتحول أونلاين: كل عملية تعديل
 // بتعدي على save() واحدة، فاستبدالها بـ API call هو نقطة الربط الوحيدة تقريبًا.
 import * as L from './logic.js';
+import { icon, logoSVG } from './icons.js';
+import { seed } from './seed.js';
+import { createLock } from './lock.js';
 
 const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user';
+const { encryptLock, decryptLock } = createLock(KEY_KEY);
 // ترحيل من اسم النسخة الأولى (mafakk) عشان بيانات أي تجربة سابقة ما تضيعش
 for (const [oldK, newK] of [['mafakk_v1', DB_KEY], ['mafakk_device_key', KEY_KEY], ['mafakk_user', USER_KEY]]) {
   try { if (!localStorage.getItem(newK) && localStorage.getItem(oldK)) localStorage.setItem(newK, localStorage.getItem(oldK)); } catch {}
@@ -11,75 +15,24 @@ for (const [oldK, newK] of [['mafakk_v1', DB_KEY], ['mafakk_device_key', KEY_KEY
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nowISO = () => new Date().toISOString();
-const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString(); };
 const fmtDate = iso => iso ? new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) : '—';
+// تاريخ بسياق: النهارده / امبارح / من N يوم (الرقم لوحده مش كفاية)
+const relDate = iso => { if (!iso) return '—'; const d = L.daysBetween(iso, new Date());
+  return d <= 0 ? 'النهارده' : d === 1 ? 'امبارح' : `من ${d} يوم`; };
+const nonNeg = v => Math.max(0, Number(v) || 0);
 
-const ICONS = {
-  home: '<path d="M3 11 12 3l9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
-  wrench: '<path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7Z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  cart: '<circle cx="9" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/><path d="M3 3h2l2.4 12.4a1 1 0 0 0 1 .6h8.9a1 1 0 0 0 1-.8L20 7H6"/>',
-  dots: '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>',
-  box: '<path d="M3 8 12 3l9 5v8l-9 5-9-5Z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
-  chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
-  shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6Z"/><path d="m9 12 2 2 4-4"/>',
-  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5M16 5a3.5 3.5 0 0 1 0 7M21.5 20c-.5-2.4-1.9-4-4-4.7"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  alert: '<path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17.5v.5"/>',
-  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
-  check: '<path d="m4 12.5 5 5L20 6.5"/>',
-  qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM21 14v.5M14 21h.5M18 18h3v3h-3z"/>',
-  wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16.5 15h.5"/>',
-  backup: '<path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
-};
-const icon = (n, size) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${size ? `width="${size}" height="${size}"` : ''}>${ICONS[n] || ''}</svg>`;
-const logoSVG = `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="4" width="40" height="40" rx="11" fill="#0b3b39"/><path d="M31 12a7 7 0 0 0-9.2 9.2L12 31l5 5 9.8-9.8A7 7 0 0 0 36 17l-5.5 5.5-4.5-1.5L24.5 16.5Z" fill="#f4a259"/></svg>`;
-
-/* ---------------- Seed demo data (تواريخ نسبية عشان التنبيهات تشتغل دايمًا) ---------------- */
-function seed() {
-  const users = [
-    { id: 'u_owner', name: 'حسام (المالك)', role: 'owner', pin: '1234' },
-    { id: 'u_tech', name: 'كريم — فني', role: 'tech', pin: '2222' },
-    { id: 'u_cash', name: 'سارة — كاشير', role: 'cashier', pin: '3333' },
-  ];
-  const inv = [
-    ['شاشة iPhone 11 أصلية', 'قطع غيار', 1450, 2100, 4, 2], ['شاشة Samsung A52', 'قطع غيار', 980, 1500, 1, 2],
-    ['بطارية iPhone 12', 'قطع غيار', 620, 950, 6, 2], ['بطارية Xiaomi Note 11', 'قطع غيار', 340, 550, 0, 2],
-    ['سوکت شحن Type-C', 'قطع غيار', 85, 200, 14, 4], ['جراب سيليكون شفاف', 'إكسسوار', 45, 120, 32, 8],
-    ['سكرينة زجاج 9H', 'إكسسوار', 30, 90, 48, 10], ['شاحن سريع 25W', 'إكسسوار', 160, 320, 9, 4],
-    ['كابل Type-C مضفّر', 'إكسسوار', 55, 130, 3, 6], ['سماعة بلوتوث', 'إكسسوار', 280, 520, 5, 2],
-  ].map(([name, cat, cost, price, qty, minQty], i) => ({ id: 'inv' + i, name, cat, cost, price, qty, minQty }));
-  const mk = (o) => ({ id: L.uid('job'), code: L.trackingCode(), token: L.makeToken(), checklist: {}, photos: [], signature: null, lockCipher: null, parts: [], labor: 0, discount: 0, paid: 0, quoteState: 'none', warrantyDays: 30, timerSec: 0, timerStartedAt: null, history: [], priority: 'normal', ...o });
-  const jobs = [
-    mk({ customerName: 'أحمد سمير', phone: '01012345678', brand: 'iPhone', model: '11', issue: 'الشاشة مكسورة واللمس بيعلّق', status: 'repairing', techId: 'u_tech', createdAt: daysAgo(1), labor: 300, paid: 500, parts: [{ itemId: 'inv0', name: 'شاشة iPhone 11 أصلية', cost: 1450, price: 2100, qty: 1 }], quoteState: 'approved', timerSec: 1320 }),
-    mk({ customerName: 'منى خالد', phone: '01123456789', brand: 'Samsung', model: 'A52', issue: 'الجهاز بيفصل لوحده', status: 'diagnosing', techId: 'u_tech', createdAt: daysAgo(0), priority: 'urgent' }),
-    mk({ customerName: 'عمر فاروق', phone: '01234567890', brand: 'Xiaomi', model: 'Note 11', issue: 'البطارية بتنفد بسرعة', status: 'waiting_approval', techId: 'u_owner', createdAt: daysAgo(2), labor: 150, parts: [{ itemId: 'inv3', name: 'بطارية Xiaomi Note 11', cost: 340, price: 550, qty: 1 }], quoteState: 'pending' }),
-    mk({ customerName: 'هبة محمود', phone: '01555667788', brand: 'iPhone', model: '12', issue: 'تغيير بطارية', status: 'ready', techId: 'u_tech', createdAt: daysAgo(11), readyAt: daysAgo(8), labor: 250, paid: 200, parts: [{ itemId: 'inv2', name: 'بطارية iPhone 12', cost: 620, price: 950, qty: 1 }], quoteState: 'approved' }),
-    mk({ customerName: 'يوسف ناصر', phone: '01098765432', brand: 'Realme', model: 'C55', issue: 'سوکت الشحن بايظ', status: 'ready', techId: 'u_owner', createdAt: daysAgo(20), readyAt: daysAgo(16), labor: 200, parts: [{ itemId: 'inv4', name: 'سوکت شحن Type-C', cost: 85, price: 200, qty: 1 }], quoteState: 'approved' }),
-    mk({ customerName: 'كريم عادل', phone: '01144556677', brand: 'Oppo', model: 'A78', issue: 'السماعة صوتها واطي', status: 'ready', techId: 'u_tech', createdAt: daysAgo(40), readyAt: daysAgo(33), labor: 180, paid: 180, quoteState: 'approved' }),
-    mk({ customerName: 'نورهان سامي', phone: '01277889900', brand: 'iPhone', model: '11', issue: 'شاشة', status: 'delivered', techId: 'u_tech', createdAt: daysAgo(6), readyAt: daysAgo(4), deliveredAt: daysAgo(3), labor: 300, paid: 2400, parts: [{ itemId: 'inv0', name: 'شاشة iPhone 11 أصلية', cost: 1450, price: 2100, qty: 1 }], quoteState: 'approved', warrantyDays: 90 }),
-    mk({ customerName: 'محمود رضا', phone: '01033445566', brand: 'Samsung', model: 'A32', issue: 'مش بيشحن', status: 'delivered', techId: 'u_owner', createdAt: daysAgo(3), readyAt: daysAgo(2), deliveredAt: daysAgo(1), labor: 200, paid: 400, parts: [{ itemId: 'inv4', name: 'سوکت شحن Type-C', cost: 85, price: 200, qty: 1 }], quoteState: 'approved' }),
-    mk({ customerName: 'دينا وليد', phone: '01512349876', brand: 'Honor', model: 'X8', issue: 'كاميرا خلفية مهزوزة', status: 'waiting_parts', techId: 'u_tech', createdAt: daysAgo(4), labor: 250, quoteState: 'approved' }),
-    mk({ customerName: 'طارق حسن', phone: '01199887766', brand: 'iPhone', model: 'XR', issue: 'Face ID مش شغال', status: 'received', techId: 'u_owner', createdAt: daysAgo(0) }),
-  ];
-  jobs.forEach(j => j.history = [{ at: j.createdAt, text: 'تم استلام الجهاز' }]);
-  return {
-    shop: { name: 'ورشة صَلِّحها', phone: '01000000000', hours: '11 صباحًا – 10 مساءً' },
-    users, inventory: inv, jobs,
-    sales: [
-      { id: L.uid('sale'), at: daysAgo(0), items: [{ name: 'جراب سيليكون شفاف', cost: 45, price: 120, qty: 1 }, { name: 'سكرينة زجاج 9H', cost: 30, price: 90, qty: 1 }], total: 210 },
-      { id: L.uid('sale'), at: daysAgo(2), items: [{ name: 'شاحن سريع 25W', cost: 160, price: 320, qty: 1 }], total: 320 },
-    ],
-    expenses: [
-      { id: L.uid('exp'), at: daysAgo(1), label: 'إيجار المحل (جزء شهري)', amount: 1500 },
-      { id: L.uid('exp'), at: daysAgo(3), label: 'كهرباء ونت', amount: 350 },
-      { id: L.uid('exp'), at: daysAgo(5), label: 'مواصلات جلب قطع', amount: 120 },
-    ],
-  };
+function normalizeDb(d) {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return seed();
+  const missing = !d.shop || !Array.isArray(d.users) || !d.users.length || !Array.isArray(d.sales) || !Array.isArray(d.expenses);
+  if (!missing) return d;
+  const base = seed();
+  return { ...base, ...d,
+    shop: d.shop && typeof d.shop === 'object' ? { ...base.shop, ...d.shop } : base.shop,
+    users: Array.isArray(d.users) && d.users.length ? d.users : base.users,
+    sales: Array.isArray(d.sales) ? d.sales : [], expenses: Array.isArray(d.expenses) ? d.expenses : [] };
 }
-
 let db;
-try { db = JSON.parse(localStorage.getItem(DB_KEY)) || seed(); } catch { db = seed(); }
+try { db = normalizeDb(JSON.parse(localStorage.getItem(DB_KEY))); } catch { db = seed(); }
 const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { toast('مساحة التخزين المحلية مليانة — صدّر نسخة احتياطية وامسح صور قديمة'); } };
 save();
 let currentUserId = localStorage.getItem(USER_KEY) || 'u_owner';
@@ -88,34 +41,9 @@ const can = perm => ({ owner: ['all'], tech: ['jobs', 'intake', 'timer', 'lock']
 const jobById = id => db.jobs.find(j => j.id === id);
 const techName = id => (db.users.find(u => u.id === id) || {}).name || 'غير مُسند';
 
-let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], intakeStep = 1, draft = null, timerTick = null;
+let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], intakeStep = 1, draft = null, timerTick = null, jobsLimit = 50;
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
-
-/* ---------------- Lock-code encryption (محلي، بصراحة) ----------------
-   AES-GCM بمفتاح جهاز محفوظ في نفس المتصفح. ده بيمنع ظهور الرقم كنص صريح
-   في البيانات/النسخة الاحتياطية، لكنه مش حماية ضد حد ماسك الجهاز نفسه.
-   الحماية الحقيقية: الرقم بيتمسح نهائيًا لحظة التسليم. */
-async function deviceKey() {
-  let jwk = localStorage.getItem(KEY_KEY);
-  if (jwk) return crypto.subtle.importKey('jwk', JSON.parse(jwk), 'AES-GCM', true, ['encrypt', 'decrypt']);
-  const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-  localStorage.setItem(KEY_KEY, JSON.stringify(await crypto.subtle.exportKey('jwk', k)));
-  return k;
-}
-async function encryptLock(plain) {
-  if (!plain) return null;
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await deviceKey(), new TextEncoder().encode(plain));
-  const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a)));
-  return { iv: b64(iv), data: b64(data) };
-}
-async function decryptLock(cipher) {
-  if (!cipher) return null;
-  const un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un(cipher.iv) }, await deviceKey(), un(cipher.data));
-  return new TextDecoder().decode(plain);
-}
 
 /* ---------------- Shell ---------------- */
 const statusChip = j => { const s = L.statusOf(j.status); return `<span class="chip" style="color:${s.color}"><i></i>${s.label}</span>`; };
@@ -125,8 +53,8 @@ function jobCard(j, compact = false) {
   const t = L.jobTotals(j);
   return `<article class="job" draggable="true" data-drag="${j.id}">
     <div class="top"><div><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(j.customerName)}</h3>
-    <p class="meta">${esc(j.issue)} · ${techName(j.techId)} · من ${fmtDate(j.createdAt)}${j.priority === 'urgent' ? ' · <b style="color:var(--danger)">مستعجل</b>' : ''}</p></div>
-    <span class="code ltr">${j.code}</span></div>
+    <p class="meta">${esc(j.issue)} · ${esc(techName(j.techId))} · <span title="${fmtDate(j.createdAt)}">${relDate(j.createdAt)}</span>${j.priority === 'urgent' ? ' · <b style="color:var(--danger)">مستعجل</b>' : ''}</p></div>
+    <span class="code ltr">${esc(j.code)}</span></div>
     <div class="foot">${statusChip(j)}${forgottenChip(j)}
       <span class="num"><b>${L.money(t.total)}</b>${t.remaining ? ` · باقي <b style="color:var(--danger)">${L.money(t.remaining)}</b>` : ''}</span></div>
     ${compact ? `<div class="move-row">
@@ -158,13 +86,18 @@ function vHome() {
   const forgotten = db.jobs.map(j => ({ j, f: L.forgottenTier(j) })).filter(x => x.f).sort((a, b) => b.f.days - a.f.days);
   const low = db.inventory.filter(L.isLowStock);
   const todaySales = db.sales.filter(s => L.daysBetween(s.at, new Date()) === 0).reduce((s, x) => s + x.total, 0);
+  const yesterdaySales = db.sales.filter(s => L.daysBetween(s.at, new Date()) === 1).reduce((s, x) => s + x.total, 0);
+  const salesCtx = todaySales === yesterdaySales ? `زي امبارح بالظبط (${L.money(yesterdaySales)})`
+    : `${todaySales > yesterdaySales ? 'أعلى' : 'أقل'} من امبارح بـ ${L.money(Math.abs(todaySales - yesterdaySales))} (امبارح ${L.money(yesterdaySales)})`;
+  const oldestReady = ready.slice().sort((a, b) => new Date(a.readyAt || a.createdAt) - new Date(b.readyAt || b.createdAt))[0];
   const due = open.reduce((s, j) => s + L.jobTotals(j).remaining, 0);
   const p = L.trueProfit(db);
   const urgent = open.filter(j => j.priority === 'urgent');
   return `
-  <section class="hero"><p class="k">أجهزة شغالة في الورشة دلوقتي</p>
-    <p class="big num">${open.length} جهاز</p>
-    <div class="row"><span class="pill">${ready.length} جاهز للاستلام</span>
+  <section class="hero"><p class="k">مبيعات النهارده (إكسسوار) · ${salesCtx}</p>
+    <p class="big num">${L.money(todaySales)}</p>
+    <div class="row"><span class="pill">${open.length} جهاز في الورشة</span>
+    <span class="pill">${ready.length} جاهز للاستلام</span>
     <span class="pill">${forgotten.length} منسي محتاج متابعة</span>
     ${urgent.length ? `<span class="pill">${urgent.length} مستعجل</span>` : ''}</div></section>
 
@@ -176,9 +109,9 @@ function vHome() {
   </div>
 
   <div class="grid kpis">
-    <div class="card kpi"><p class="k">${icon('wallet', 17)} مبيعات النهارده (إكسسوار)</p><p class="v num">${L.money(todaySales)}</p><p class="s">من نقطة البيع</p></div>
-    <div class="card kpi ${due ? 'alert' : ''}"><p class="k">${icon('clock', 17)} فلوس لسه برّه</p><p class="v num">${L.money(due)}</p><p class="s">متبقي على أجهزة مفتوحة</p></div>
-    ${can('reports') ? `<div class="card kpi"><p class="k">${icon('chart', 17)} الربح الحقيقي</p><p class="v num" style="color:${p.profit >= 0 ? 'var(--ok)' : 'var(--danger)'}">${L.money(p.profit)}</p><p class="s">بعد القطع والمصروفات</p></div>` : ''}
+    ${can('reports') ? `<div class="card kpi primary"><p class="k">${icon('chart', 17)} الربح الحقيقي الكلي</p><p class="v num" style="color:${p.profit >= 0 ? 'var(--petrol)' : 'var(--danger)'}">${L.money(p.profit)}</p><p class="s">إيراد ${L.money(p.revenue)} بعد القطع والمصروفات</p></div>` : ''}
+    <div class="card kpi ${due ? 'alert' : ''}"><p class="k">${icon('clock', 17)} فلوس لسه برّه</p><p class="v num">${L.money(due)}</p><p class="s">متبقي على ${open.length} جهاز مفتوح</p></div>
+    <div class="card kpi"><p class="k">${icon('check', 17)} جاهز للاستلام</p><p class="v num">${ready.length} جهاز</p><p class="s">${oldestReady ? `أقدمهم جاهز ${relDate(oldestReady.readyAt)} (${fmtDate(oldestReady.readyAt)})` : 'مفيش حاجة مستنية العميل'}</p></div>
     <div class="card kpi ${low.length ? 'alert' : ''}"><p class="k">${icon('box', 17)} مخزون بيخلص</p><p class="v num">${low.length} صنف</p><p class="s">${low.slice(0, 2).map(i => esc(i.name)).join('، ') || 'كله تمام'}</p></div>
   </div>
 
@@ -209,11 +142,14 @@ function vJobs() {
         const items = db.jobs.filter(j => j.status === s.id && match(j));
         return `<section class="kcol" data-drop="${s.id}" aria-label="${s.label}">
           <h3><span><span style="color:${s.color}">●</span> ${s.label}</span><span class="count num">${items.length}</span></h3>
-          ${items.map(j => jobCard(j, true)).join('') || '<p style="color:var(--muted);text-align:center;padding:18px 6px">فاضي</p>'}
-        </section>`; }).join('')}</div>`
+          ${items.slice(0, jobsLimit).map(j => jobCard(j, true)).join('') || '<p style="color:var(--muted);text-align:center;padding:18px 6px">فاضي</p>'}
+          ${items.length > jobsLimit ? `<p style="color:var(--muted);text-align:center">+ ${items.length - jobsLimit} تذكرة تانية في المرحلة دي</p>` : ''}
+        </section>`; }).join('')}</div>
+       ${db.jobs.some(j => match(j) && db.jobs.filter(x => x.status === j.status && match(x)).length > jobsLimit) ? '<button class="btn block" data-action="jobs-more">عرض المزيد</button>' : ''}`
     : `<div class="filterchips">${[['all', 'الكل'], ...L.STATUSES.map(s => [s.id, s.short])].map(([id, label]) =>
         `<button data-action="jobs-filter" data-f="${id}" aria-pressed="${jobsFilter === id}">${label}</button>`).join('')}</div>
-       ${list.map(j => jobCard(j)).join('') || '<div class="empty"><b>مفيش نتائج</b>جرّب كلمة بحث تانية أو غيّر الفلتر.</div>'}`}`;
+       ${list.slice(0, jobsLimit).map(j => jobCard(j)).join('') || '<div class="empty"><b>مفيش نتائج</b>جرّب كلمة بحث تانية أو غيّر الفلتر.</div>'}
+       ${list.length > jobsLimit ? `<button class="btn block" data-action="jobs-more">عرض المزيد — باقي ${list.length - jobsLimit} من ${list.length}</button>` : ''}`}`;
 }
 
 function setStatus(j, status, note) {
@@ -266,7 +202,7 @@ function vIntake() {
     <p class="notice info">علّم على اللي شغال فعلًا قدام العميل. اللي مش متعلّم = كان بايظ قبل الاستلام، وده بيحميك من الخلافات.</p>
     <div class="checkgrid">${L.CHECKLIST.map((c, i) => `<label class="checkitem"><input type="checkbox" data-check="${i}" ${d.checklist[i] ? 'checked' : ''}>${c}</label>`).join('')}</div>
     <div class="field"><label>صور حالة الجهاز (من موبايلك — معاينة محلية)</label>
-      <div class="photos">${[0, 1, 2].map(i => `<label class="photo">${d.photos[i] ? `<img src="${d.photos[i]}" alt="صورة حالة الجهاز ${i + 1}">` : `${icon('phone', 26)}<span>${['وش الجهاز', 'ضهر الجهاز', 'العيب عن قرب'][i]}</span>`}
+      <div class="photos">${[0, 1, 2].map(i => `<label class="photo">${d.photos[i] ? `<img loading="lazy" decoding="async" src="${d.photos[i]}" alt="صورة حالة الجهاز ${i + 1}">` : `${icon('phone', 26)}<span>${['وش الجهاز', 'ضهر الجهاز', 'العيب عن قرب'][i]}</span>`}
         <input type="file" accept="image/*" capture="environment" data-photo="${i}" aria-label="صورة ${i + 1}"></label>`).join('')}</div>
       <p class="hint">الصور بتتصغّر وبتتخزن على الجهاز ده بس. في النسخة الأونلاين هتترفع على تخزين سحابي.</p></div>
     <div class="field"><label for="f-cond">ملاحظات حالة إضافية</label><input id="f-cond" type="text" value="${esc(d.conditionNotes)}" data-draft="conditionNotes" placeholder="خدش في الضهر، جراب مع الجهاز…"></div>
@@ -286,7 +222,11 @@ function vIntake() {
     ${stepsBar}<form class="form" onsubmit="return false">${body}</form>`;
 }
 
+let submitting = false;
 async function submitIntake() {
+  if (submitting || !draft) return; // ديدوب: دوسة مزدوجة ما تعملش تذكرتين
+  submitting = true;
+  try {
   const d = draft;
   const job = {
     id: L.uid('job'), code: L.trackingCode(), token: L.makeToken(),
@@ -294,13 +234,14 @@ async function submitIntake() {
     imei: d.imei.trim(), issue: d.issue.trim(), accessories: d.accessories, conditionNotes: d.conditionNotes,
     checklist: { ...d.checklist }, photos: d.photos.filter(Boolean), signature: d.signature,
     lockCipher: await encryptLock(d.lock.trim()), status: 'received', techId: d.techId, priority: d.priority,
-    parts: [], labor: 0, discount: 0, paid: Number(d.paid) || 0, quoteState: 'none', warrantyDays: 30,
+    parts: [], labor: 0, discount: 0, paid: nonNeg(d.paid), quoteState: 'none', warrantyDays: 30,
     timerSec: 0, timerStartedAt: null, createdAt: nowISO(),
     history: [{ at: nowISO(), text: `تم استلام الجهاز بواسطة ${me().name}` }],
   };
   db.jobs.unshift(job); save(); draft = null; intakeStep = 1; view = 'jobs';
   openJobSheet(job.id, true); render();
   toast(`اتعملت تذكرة ${job.code}`);
+  } finally { submitting = false; }
 }
 
 /* ---------------- QR drawing ---------------- */
@@ -334,15 +275,15 @@ function openJobSheet(id, justCreated = false) {
       <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)}</dd>
       <dt>العطل</dt><dd>${esc(j.issue)}</dd>
       ${j.imei ? `<dt>IMEI</dt><dd class="ltr num">${esc(j.imei)}</dd>` : ''}
-      <dt>الفني</dt><dd>${techName(j.techId)}</dd>
-      <dt>الاستلام</dt><dd>${fmtDate(j.createdAt)}</dd>
+      <dt>الفني</dt><dd>${esc(techName(j.techId))}</dd>
+      <dt>الاستلام</dt><dd>${fmtDate(j.createdAt)} (${relDate(j.createdAt)})</dd>
       ${j.accessories ? `<dt>إكسسوار</dt><dd>${esc(j.accessories)}</dd>` : ''}
       ${j.conditionNotes ? `<dt>حالة الجهاز</dt><dd>${esc(j.conditionNotes)}</dd>` : ''}
       ${w ? `<dt>الضمان</dt><dd>${w.active ? `شغال — باقي ${w.daysLeft} يوم` : 'انتهى'} (لحد ${fmtDate(w.end)})</dd>` : ''}
     </dl>
-    ${j.photos?.length ? `<div class="photos" style="margin-top:12px">${j.photos.map((p, i) => `<div class="photo"><img src="${p}" alt="صورة حالة الجهاز ${i + 1}"></div>`).join('')}</div>` : ''}
+    ${j.photos?.length ? `<div class="photos" style="margin-top:12px">${j.photos.map((p, i) => `<div class="photo"><img loading="lazy" decoding="async" src="${p}" alt="صورة حالة الجهاز ${i + 1}"></div>`).join('')}</div>` : ''}
     ${checked.length || unchecked.length ? `<p style="margin:12px 0 0;font-size:.9rem"><b>فحص الاستلام:</b> شغال: ${checked.join('، ') || '—'}<br><span style="color:var(--danger)"><b>مش شغال/مش متأكد:</b> ${unchecked.join('، ') || '—'}</span></p>` : ''}
-    ${j.signature ? `<p style="margin:10px 0 4px"><b>توقيع العميل:</b></p><img src="${j.signature}" alt="توقيع العميل" style="max-width:260px;background:#fff;border:1px solid var(--border);border-radius:12px">` : ''}
+    ${j.signature ? `<p style="margin:10px 0 4px"><b>توقيع العميل:</b></p><img loading="lazy" decoding="async" src="${j.signature}" alt="توقيع العميل" style="max-width:260px;background:#fff;border:1px solid var(--border);border-radius:12px">` : ''}
     </div>
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">حالة الجهاز</h3>
@@ -435,7 +376,7 @@ function vInventory() {
   ${low.length ? `<p class="notice warn">${icon('alert', 17)} <b>${low.length} صنف قرب يخلص:</b> ${low.map(i => `${esc(i.name)} (${i.qty})`).join('، ')}</p>` : ''}
   <div style="margin-top:14px">${db.inventory.map(i => `<div class="itemrow"><div class="grow">
       <h3>${esc(i.name)} ${L.isLowStock(i) ? '<span class="chip warn">منخفض</span>' : ''}</h3>
-      <p>${i.cat} · تكلفة ${L.money(i.cost)} · بيع ${L.money(i.price)} · حد التنبيه ${i.minQty}</p></div>
+      <p>${esc(i.cat)} · تكلفة ${L.money(i.cost)} · بيع ${L.money(i.price)} · حد التنبيه ${i.minQty}</p></div>
     <div class="qtyctl"><button data-action="qty" data-id="${i.id}" data-d="-1" aria-label="إنقاص ${esc(i.name)}">−</button>
       <b class="num">${i.qty}</b><button data-action="qty" data-id="${i.id}" data-d="1" aria-label="زيادة ${esc(i.name)}">+</button></div></div>`).join('')}</div>
   <form class="form card" style="margin-top:16px" onsubmit="return false"><h3 style="margin:0">إضافة صنف جديد</h3>
@@ -467,10 +408,15 @@ function vReports() {
     return { label: d.toLocaleDateString('ar-EG', { weekday: 'short' }), rev, today: i === 6 };
   });
   const max = Math.max(1, ...days.map(d => d.rev));
+  const rev7 = days.reduce((s, d) => s + d.rev, 0);
+  const inPrev7 = iso => { const n = L.daysBetween(iso, new Date()); return n >= 7 && n < 14; };
+  const revPrev7 = db.jobs.filter(j => inPrev7(j.deliveredAt)).reduce((s, j) => s + L.jobTotals(j).total, 0)
+    + db.sales.filter(s => inPrev7(s.at)).reduce((s, x) => s + x.total, 0);
   const warranties = db.jobs.map(j => ({ j, w: L.warrantyState(j) })).filter(x => x.w);
   return `<h2 class="view-title">التقارير</h2><p class="view-sub">الربح الحقيقي بعد تكلفة القطع والمصروفات — مش بس اللي دخل الكاش.</p>
   <section class="hero"><p class="k">الربح الحقيقي الكلي</p><p class="big num">${L.money(p.profit)}</p>
-    <div class="row"><span class="pill">إيراد ${L.money(p.revenue)}</span><span class="pill">تكلفة قطع وبضاعة ${L.money(p.cogs)}</span><span class="pill">مصروفات ${L.money(p.expenses)}</span></div></section>
+    <div class="row"><span class="pill">إيراد ${L.money(p.revenue)}</span><span class="pill">تكلفة قطع وبضاعة ${L.money(p.cogs)}</span><span class="pill">مصروفات ${L.money(p.expenses)}</span></div>
+    <p class="k" style="margin-top:10px">إيراد آخر 7 أيام ${L.money(rev7)} · الـ7 اللي قبلهم ${L.money(revPrev7)}</p></section>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 4px">تفصيل الربح</h3><table>
     <tr><td>صيانة اتسلّمت (${p.delivered} جهاز)</td><td class="num">${L.money(p.repairRevenue)}</td></tr>
     <tr><td>بيع إكسسوار</td><td class="num">${L.money(p.posRevenue)}</td></tr>
@@ -510,7 +456,7 @@ function vMore() {
   </div>
   <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار (تجريبي)</h3>
     <table><tr><th>الاسم</th><th>الدور</th><th>PIN التجريبي</th></tr>
-    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr">${u.pin}</td></tr>`).join('')}</table>
+    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr">${esc(u.pin)}</td></tr>`).join('')}</table>
     <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">الـPIN هنا قفل شاشة تجريبي على جهاز واحد، مش نظام صلاحيات حقيقي. أونلاين كل مستخدم هيبقى له حساب وكلمة سر على السيرفر.</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية</h3>
     <div class="btnrow"><button class="btn petrol" data-action="export">${icon('backup', 19)} تصدير نسخة</button>
@@ -622,6 +568,7 @@ function initSignature() {
   c.addEventListener('pointerdown', e => { drawing = true; c.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); });
   c.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); });
   c.addEventListener('pointerup', () => { drawing = false; draft.signature = c.toDataURL('image/png'); });
+  c.addEventListener('pointercancel', () => { drawing = false; draft.signature = c.toDataURL('image/png'); });
 }
 
 /* ---------------- Events ---------------- */
@@ -633,7 +580,8 @@ document.addEventListener('click', async e => {
     case 'nav': view = el.dataset.view; moreSub = null; sheet = null; render(); window.scrollTo(0, 0); break;
     case 'goto': view = el.dataset.view; moreSub = el.dataset.sub || null; render(); window.scrollTo(0, 0); break;
     case 'jobs-mode': jobsMode = el.dataset.mode; render(); break;
-    case 'jobs-filter': jobsFilter = el.dataset.f; render(); break;
+    case 'jobs-filter': jobsFilter = el.dataset.f; jobsLimit = 50; render(); break;
+    case 'jobs-more': jobsLimit += 50; render(); break;
     case 'open-job': openJobSheet(id); render(); break;
     case 'close-sheet': sheet = null; pinState = null; render(); break;
     case 'sheet-bg': if (e.target === el) { sheet = null; render(); } break;
@@ -642,20 +590,21 @@ document.addEventListener('click', async e => {
       const st = el.dataset.status;
       if (st === 'delivered' && L.jobTotals(job).remaining > 0 && !confirm(`لسه باقي ${L.money(L.jobTotals(job).remaining)}. تسلّم برضه؟`)) break;
       setStatus(job, st); openJobSheet(id); render(); toast(L.statusOf(st).label); break; }
-    case 'deliver': setStatus(job, 'delivered', 'تم تسليم الجهاز للعميل'); openJobSheet(id); render(); toast('اتسلّم — ورمز القفل اتمسح'); break;
+    case 'deliver': if (L.jobTotals(job).remaining > 0 && !confirm(`لسه باقي ${L.money(L.jobTotals(job).remaining)} على العميل. تسلّم برضه؟`)) break;
+      setStatus(job, 'delivered', 'تم تسليم الجهاز للعميل'); openJobSheet(id); render(); toast('اتسلّم — ورمز القفل اتمسح'); break;
     case 'timer-start': job.timerStartedAt = Date.now(); job.history.push({ at: nowISO(), text: `بدأ الشغل (${me().name})` }); save(); openJobSheet(id); render(); break;
     case 'timer-stop': stopTimer(job); job.history.push({ at: nowISO(), text: `وقف الشغل — إجمالي ${L.fmtDuration(job.timerSec)}` }); save(); openJobSheet(id); render(); break;
     case 'add-part': {
       const item = db.inventory.find(i => i.id === $('#part-sel').value);
       if (!item || item.qty <= 0) { toast('اختار قطعة متاحة'); break; }
-      item.qty--; job.parts.push({ itemId: item.id, name: item.name, cost: item.cost, price: item.price, qty: 1 });
+      item.qty--; const line = job.parts.find(p => p.itemId === item.id); if (line) line.qty++; else job.parts.push({ itemId: item.id, name: item.name, cost: item.cost, price: item.price, qty: 1 });
       job.history.push({ at: nowISO(), text: `اتضافت قطعة: ${item.name}` }); save(); openJobSheet(id); render(); break; }
     case 'remove-part': {
-      const [p] = job.parts.splice(Number(el.dataset.i), 1);
+      const [p] = job.parts.splice(Number(el.dataset.i), 1); if (!p) break;
       const item = db.inventory.find(i => i.id === p.itemId); if (item) item.qty += p.qty;
       save(); openJobSheet(id); render(); break; }
     case 'save-money':
-      job.labor = Number($('#labor').value) || 0; job.paid = Number($('#paid').value) || 0; job.discount = Number($('#discount').value) || 0;
+      job.labor = nonNeg($('#labor').value); job.paid = nonNeg($('#paid').value); job.discount = nonNeg($('#discount').value);
       save(); openJobSheet(id); render(); toast('اتحفظت المبالغ'); break;
     case 'send-quote':
       job.quoteState = 'pending'; job.token = L.makeToken();
@@ -691,25 +640,30 @@ document.addEventListener('click', async e => {
     case 'sig-clear': draft.signature = null; render(); break;
     case 'intake-submit': await submitIntake(); break;
     case 'cart-add': {
-      const item = db.inventory.find(i => i.id === id);
+      const item = db.inventory.find(i => i.id === id); if (!item || item.qty <= 0) break;
       const line = cart.find(c => c.itemId === id);
       if (line) { if (line.qty >= item.qty) { toast('دي كل الكمية المتاحة'); break; } line.qty++; }
       else cart.push({ itemId: id, name: item.name, cost: item.cost, price: item.price, qty: 1 });
       render(); break; }
     case 'cart-remove': cart.splice(Number(el.dataset.i), 1); render(); break;
     case 'checkout': {
+      if (!cart.length) break;
+      const short = cart.some(c => { const item = db.inventory.find(i => i.id === c.itemId); return !item || c.qty > item.qty; });
+      if (short) { // المخزون اتغيّر والسلة مفتوحة — ظبط الكميات بدل ما تروح بالسالب
+        cart = cart.map(c => ({ ...c, qty: Math.min(c.qty, (db.inventory.find(i => i.id === c.itemId) || {}).qty || 0) })).filter(c => c.qty > 0);
+        render(); toast('كمية في السلة كانت أكبر من المتاح — اتظبطت، راجعها وكمّل'); break; }
       cart.forEach(c => { const item = db.inventory.find(i => i.id === c.itemId); if (item) item.qty -= c.qty; });
       db.sales.unshift({ id: L.uid('sale'), at: nowISO(), items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0) });
       cart = []; save(); render(); toast('اتسجل البيع واتخصم من المخزون'); break; }
-    case 'qty': { const item = db.inventory.find(i => i.id === id); item.qty = Math.max(0, item.qty + Number(el.dataset.d)); save(); render(); break; }
+    case 'qty': { const item = db.inventory.find(i => i.id === id); if (!item) break; item.qty = Math.max(0, item.qty + Number(el.dataset.d)); save(); render(); break; }
     case 'add-item': {
       const name = $('#ni-name').value.trim(); if (!name) { toast('اكتب اسم الصنف'); break; }
-      db.inventory.push({ id: L.uid('inv'), name, cat: $('#ni-cat').value, qty: Number($('#ni-qty').value) || 0,
-        cost: Number($('#ni-cost').value) || 0, price: Number($('#ni-price').value) || 0, minQty: 2 });
+      db.inventory.push({ id: L.uid('inv'), name, cat: $('#ni-cat').value, qty: nonNeg($('#ni-qty').value),
+        cost: nonNeg($('#ni-cost').value), price: nonNeg($('#ni-price').value), minQty: 2 });
       save(); render(); toast('اتضاف للمخزون'); break; }
     case 'add-expense': {
       const label = $('#ex-label').value.trim(), amount = Number($('#ex-amt').value) || 0;
-      if (!label || !amount) { toast('اكتب البند والمبلغ'); break; }
+      if (!label || amount <= 0) { toast('اكتب البند ومبلغ أكبر من صفر'); break; }
       db.expenses.unshift({ id: L.uid('exp'), at: nowISO(), label, amount }); save(); render(); toast('اتسجل المصروف'); break; }
     case 'save-shop': db.shop.name = $('#shop-name').value.trim() || db.shop.name; save(); render(); toast('اتحفظ'); break;
     case 'switch-user': openPin('switch', { userId: currentUserId }); break;
@@ -732,7 +686,8 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.search !== undefined && el.hasAttribute('data-search')) { jobsQuery = el.value; const pos = el.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); }
+  if (el.hasAttribute('data-search')) { jobsQuery = el.value; jobsLimit = 50;
+    clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 150); }
   if (el.dataset.draft && draft) draft[el.dataset.draft] = el.value;
   if (el.dataset.check !== undefined && draft) draft.checklist[el.dataset.check] = el.checked;
 });
@@ -744,7 +699,8 @@ document.addEventListener('change', e => {
       const scale = Math.min(1, 720 / Math.max(img.width, img.height));
       const c = document.createElement('canvas'); c.width = img.width * scale; c.height = img.height * scale;
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      draft.photos[Number(el.dataset.photo)] = c.toDataURL('image/jpeg', 0.72);
+      const webp = c.toDataURL('image/webp', 0.72);
+      draft.photos[Number(el.dataset.photo)] = webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.72);
       URL.revokeObjectURL(img.src); render();
     };
     img.src = URL.createObjectURL(el.files[0]);
@@ -755,7 +711,7 @@ document.addEventListener('change', e => {
         const obj = JSON.parse(txt), v = L.validateBackup(obj);
         if (!v.ok) { toast(v.error); return; }
         if (!confirm(`استيراد نسخة فيها ${v.jobs} تذكرة و${v.items} صنف؟ البيانات الحالية هتتستبدل.`)) return;
-        db = obj.data; save(); render(); toast('اتستوردت النسخة بنجاح');
+        db = normalizeDb(obj.data); save(); render(); toast('اتستوردت النسخة بنجاح');
       } catch { toast('الملف مش JSON صالح'); }
     });
   }
@@ -767,7 +723,10 @@ document.addEventListener('drop', e => {
   const col = e.target.closest('[data-drop]'); if (!col) return;
   e.preventDefault();
   const j = jobById(e.dataTransfer.getData('text/plain'));
-  if (j && j.status !== col.dataset.drop) { setStatus(j, col.dataset.drop); render(); }
+  if (j && j.status !== col.dataset.drop) {
+    if (col.dataset.drop === 'delivered' && L.jobTotals(j).remaining > 0 && !confirm(`لسه باقي ${L.money(L.jobTotals(j).remaining)} على العميل. تسلّم برضه؟`)) return;
+    setStatus(j, col.dataset.drop); render();
+  }
 });
 window.addEventListener('hashchange', () => { sheet = null; render(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) { sheet = null; pinState = null; render(); } });
