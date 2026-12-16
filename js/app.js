@@ -22,6 +22,21 @@ const fmtDate = iso => { const d = iso ? new Date(iso) : null;
 const relDate = iso => { if (!iso || isNaN(new Date(iso))) return '—'; const d = L.daysBetween(iso, new Date());
   return d <= 0 ? 'النهارده' : d === 1 ? 'امبارح' : `من ${d} يوم`; };
 const nonNeg = v => Math.max(0, Number(v) || 0);
+const estimateStorageBytes = () => {
+  try {
+    let total = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || '';
+      total += (k.length + (localStorage.getItem(k) || '').length) * 2;
+    }
+    return total;
+  } catch { return 0; }
+};
+const downloadTextFile = (name, text, mime) => {
+  const blob = new Blob([text], { type: mime });
+  const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob);
+  aEl.download = name; aEl.click(); URL.revokeObjectURL(aEl.href);
+};
 
 function normalizeDb(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return seed();
@@ -43,7 +58,9 @@ const can = perm => ({ owner: ['all'], tech: ['jobs', 'intake', 'timer', 'lock']
 const jobById = id => db.jobs.find(j => j.id === id);
 const techName = id => (db.users.find(u => u.id === id) || {}).name || 'غير مُسند';
 
-let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], intakeStep = 1, draft = null, timerTick = null, jobsLimit = 50;
+let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], posPayMethod = 'cash', intakeStep = 1, draft = null, timerTick = null, jobsLimit = 50, searchQuery = '', portalRating = 5, lastFocusEl = null;
+const captureFocus = () => { if (document.activeElement && !document.activeElement.closest('.sheet-wrap')) lastFocusEl = document.activeElement; };
+const closeSheet = () => { sheet = null; pinState = null; render(); if (lastFocusEl && lastFocusEl.isConnected) { lastFocusEl.focus(); lastFocusEl = null; } };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
 
@@ -65,7 +82,7 @@ function jobCard(j, compact = false) {
       <button data-action="open-job" data-id="${j.id}">التفاصيل</button>
       <button class="next" data-action="move" data-id="${j.id}" data-dir="1">التالي ›</button></div>`
     : `<div class="move-row"><button data-action="open-job" data-id="${j.id}">فتح التذكرة</button>
-      <a class="btn small wa" style="flex:1" target="_blank" rel="noopener" href="${L.waLink(j.phone, L.waTemplate(j.status === 'ready' ? 'ready' : 'received', j, db.shop.name))}">واتساب</a></div>`}
+      <a class="btn small wa" style="flex:1" target="_blank" rel="noopener noreferrer" href="${L.waLink(j.phone, L.waTemplate(j.status === 'ready' ? 'ready' : 'received', j, db.shop.name))}">واتساب</a></div>`}
   </article>`;
 }
 
@@ -73,6 +90,7 @@ function shell(content) {
   const nav = [['home', 'الرئيسية', 'home'], ['jobs', 'الشغل', 'wrench'], ['intake', 'استلام', 'plus'], ['pos', 'البيع', 'cart'], ['more', 'المزيد', 'dots']];
   return `<header class="topbar"><div class="logo">${logoSVG}</div>
     <div class="brand"><h1>صَلِّحها</h1><p>${esc(db.shop.name)} · ورشتك في جيبك</p></div>
+    <button class="topbtn" data-action="open-search" aria-label="بحث سريع (Ctrl+K)" title="بحث سريع (Ctrl+K)">${icon('search', 20)}</button>
     <button class="userchip" data-action="switch-user" aria-label="تبديل المستخدم"><span class="dot"></span><span>${esc(me().name.split('—')[0].trim())}</span></button></header>
   <main id="main">${content}</main>
   <nav class="bottomnav" aria-label="التنقل الرئيسي">${nav.map(([v, label, ic]) =>
@@ -177,7 +195,7 @@ const liveTimer = j => j.timerSec + (j.timerStartedAt ? Math.floor((Date.now() -
 
 /* ---------------- Intake (استلام في دقيقتين) ---------------- */
 function newDraft() {
-  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
+  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', payMethod: 'cash', checklist: {}, photos: [], signature: null, conditionNotes: '' };
 }
 function vIntake() {
   if (!draft) draft = newDraft();
@@ -211,7 +229,8 @@ function vIntake() {
     <div class="field"><label for="f-lock">رمز قفل الجهاز (لو العميل وافق يسيبه)</label>
       <input id="f-lock" type="password" autocomplete="off" value="${esc(d.lock)}" data-draft="lock" placeholder="PIN أو نمط — اختياري">
       <p class="hint">بيتخزن مشفّر على الجهاز ده، مش بيظهر إلا برقمك السري، وبيتمسح نهائيًا لحظة تسليم الجهاز.</p></div>
-    <div class="field"><label for="f-paid">عربون مدفوع دلوقتي (ج.م)</label><input id="f-paid" type="number" inputmode="numeric" min="0" value="${esc(d.paid)}" data-draft="paid" placeholder="0"></div>
+    <div class="cols"><div class="field"><label for="f-paid">عربون مدفوع دلوقتي (ج.م)</label><input id="f-paid" type="number" inputmode="numeric" min="0" value="${esc(d.paid)}" data-draft="paid" placeholder="0"></div>
+    <div class="field"><label for="f-paym">طريقة الدفع</label><select id="f-paym" data-draft="payMethod">${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${d.payMethod === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div></div>
     <div class="field"><label>توقيع العميل على الاستلام والشروط</label>
       <canvas class="sig" id="sig" width="640" height="340" aria-label="مساحة توقيع العميل"></canvas>
       <div class="btnrow" style="margin-top:8px"><button class="btn small" data-action="sig-clear">مسح التوقيع</button></div>
@@ -228,20 +247,27 @@ async function submitIntake() {
   submitting = true;
   try {
   const d = draft;
+  let lockCipher = null, lockSkipped = false;
+  if (d.lock.trim()) {
+    try { lockCipher = await encryptLock(d.lock.trim()); }
+    catch { lockCipher = null; lockSkipped = true; }
+  }
   const job = {
     id: L.uid('job'), requestId: d.requestId, code: L.uniqueTrackingCode(db.jobs.map(j => j.code)), token: L.makeToken(),
     customerName: d.customerName.trim(), phone: d.phone.trim(), brand: d.brand.trim() || 'جهاز', model: d.model.trim(),
     imei: d.imei.trim(), issue: d.issue.trim(), accessories: d.accessories, conditionNotes: d.conditionNotes,
+    internalNotes: '', customerNotes: '', postChecklist: {},
     checklist: { ...d.checklist }, photos: d.photos.filter(Boolean), signature: d.signature,
-    lockCipher: await encryptLock(d.lock.trim()), status: 'received', techId: d.techId, priority: d.priority,
-    parts: [], labor: 0, discount: 0, paid: nonNeg(d.paid), quoteState: 'none', warrantyDays: 30,
+    lockCipher, status: 'received', techId: d.techId, priority: d.priority,
+    parts: [], labor: 0, discount: 0, paid: nonNeg(d.paid), payMethod: d.payMethod || 'cash', quoteState: 'none', warrantyDays: 30,
     timerSec: 0, timerStartedAt: null, createdAt: nowISO(),
     history: [{ at: nowISO(), text: `تم استلام الجهاز بواسطة ${me().name}` }],
   };
   const { added, job: saved } = L.addJobOnce(db.jobs, job); // نفس المسودة مرتين = تذكرة واحدة
   save(); draft = null; intakeStep = 1; view = 'jobs';
   openJobSheet(saved.id, added); render();
-  toast(added ? `اتعملت تذكرة ${saved.code}` : `التذكرة دي موجودة أصلًا: ${saved.code}`);
+  toast(lockSkipped ? `اتعملت تذكرة ${saved.code} — التشفير محتاج HTTPS فماتحفظش رمز القفل`
+    : (added ? `اتعملت تذكرة ${saved.code}` : `التذكرة دي موجودة أصلًا: ${saved.code}`));
   } finally { submitting = false; }
 }
 
@@ -261,10 +287,13 @@ const approveURL = j => `${location.href.split('#')[0]}#approve/${j.token}`;
 /* ---------------- Job detail sheet ---------------- */
 function openJobSheet(id, justCreated = false) {
   const j = jobById(id); if (!j) return;
+  captureFocus();
   const t = L.jobTotals(j), w = L.warrantyState(j);
   const flow = L.STATUSES.filter(s => s.id !== 'cancelled');
   const checked = L.CHECKLIST.filter((_, i) => j.checklist?.[i]);
   const unchecked = L.CHECKLIST.filter((_, i) => !j.checklist?.[i]);
+  const postOk = L.CHECKLIST.filter((_, i) => j.postChecklist?.[i] === 'ok').length;
+  const postIssue = L.CHECKLIST.filter((_, i) => j.postChecklist?.[i] === 'issue').length;
   sheet = `<div class="sheet-wrap" data-action="sheet-bg"><section class="sheet" role="dialog" aria-modal="true" aria-label="تفاصيل التذكرة ${j.code}">
     <div class="grab"></div>
     <div class="sheet-head"><div style="flex:1"><h2>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h2>
@@ -305,10 +334,11 @@ function openJobSheet(id, justCreated = false) {
         <div class="field"><label for="part-sel">إضافة قطعة من المخزون (بتتخصم من الكمية)</label>
           <select id="part-sel">${db.inventory.filter(i => i.qty > 0).map(i => `<option value="${i.id}">${esc(i.name)} — ${L.money(i.price)} (متاح ${i.qty})</option>`).join('') || '<option value="">المخزون فاضي</option>'}</select></div>
         <button class="btn small" data-action="add-part" data-id="${j.id}">إضافة القطعة</button>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
           <div class="field"><label for="labor">مصنعية</label><input id="labor" type="number" inputmode="numeric" min="0" value="${j.labor}"></div>
           <div class="field"><label for="paid">المدفوع</label><input id="paid" type="number" inputmode="numeric" min="0" value="${j.paid}"></div>
           <div class="field"><label for="discount">خصم</label><input id="discount" type="number" inputmode="numeric" min="0" value="${j.discount}"></div>
+          <div class="field"><label for="pay-method">طريقة الدفع</label><select id="pay-method">${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${(j.payMethod || 'cash') === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
         </div>
         <button class="btn small petrol" data-action="save-money" data-id="${j.id}">حفظ المبالغ</button>
       </div>
@@ -331,9 +361,29 @@ function openJobSheet(id, justCreated = false) {
       <div class="btnrow" style="margin-top:12px"><button class="btn small" data-action="copy" data-text="${esc(trackURL(j))}">نسخ رابط التتبع</button>
       <button class="btn small" data-action="copy" data-text="${j.code}">نسخ الكود</button></div></div>
 
+    <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">ملاحظات منفصلة</h3>
+      <div class="form" style="gap:10px">
+        <div class="field"><label for="notes-internal">ملاحظات داخلية للفنيين (مش بتظهر للعميل)</label>
+          <textarea id="notes-internal" placeholder="قطع مطلوبة، تفاصيل فنية داخلية…">${esc(j.internalNotes || '')}</textarea></div>
+        <div class="field"><label for="notes-customer">ملاحظات للعميل (بتظهر في صفحة التتبع)</label>
+          <textarea id="notes-customer" placeholder="تعليمات الاستخدام أو ملاحظة التسليم للعميل…">${esc(j.customerNotes || '')}</textarea></div>
+        <button class="btn small petrol" data-action="save-notes" data-id="${j.id}">حفظ الملاحظات</button>
+      </div>
+      <details class="fold" style="margin-top:10px">
+        <summary>فحص الجودة بعد الإصلاح ${postOk || postIssue ? `(${postOk} سليم${postIssue ? ` · ${postIssue} مشكلة` : ''})` : '(اختياري)'}</summary>
+        <div class="postlist">${L.CHECKLIST.map((label, i) => {
+          const cur = j.postChecklist?.[i] || 'untested';
+          return `<div class="postrow"><b>${label}</b><div class="postbtns">
+            <button data-action="post-check" data-id="${j.id}" data-i="${i}" data-val="ok" aria-pressed="${cur === 'ok'}">سليم</button>
+            <button data-action="post-check" data-id="${j.id}" data-i="${i}" data-val="issue" aria-pressed="${cur === 'issue'}">به عطل</button>
+            <button data-action="post-check" data-id="${j.id}" data-i="${i}" data-val="untested" aria-pressed="${cur === 'untested'}">لم يُفحص</button>
+          </div></div>`; }).join('')}</div>
+      </details>
+    </div>
+
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">رسائل واتساب جاهزة (إرسال يدوي)</h3>
       <div class="btnrow">${[['received', 'استلام'], ['quote', 'عرض سعر'], ['ready', 'جاهز'], ['forgotten', 'تذكير منسي']].map(([k, label]) =>
-        `<a class="btn small wa" target="_blank" rel="noopener" href="${L.waLink(j.phone, L.waTemplate(k, j, db.shop.name))}">${label}</a>`).join('')}</div>
+        `<a class="btn small wa" target="_blank" rel="noopener noreferrer" href="${L.waLink(j.phone, L.waTemplate(k, j, db.shop.name))}">${label}</a>`).join('')}</div>
       <p class="hint" style="color:var(--muted);font-size:.82rem">الزر بيفتح واتساب بالرسالة مكتوبة — إنت اللي بتدوس إرسال. مفيش إرسال تلقائي ولا تكلفة API.</p></div>
 
     ${j.lockCipher ? `<div class="notice warn" style="margin-bottom:12px">فيه رمز قفل متخزن مشفّر للجهاز ده.
@@ -365,11 +415,13 @@ function vPOS() {
     ${cart.length ? cart.map((c, i) => `<div class="cartline"><span>${esc(c.name)} × ${c.qty}</span><span class="num">${L.money(c.price * c.qty)}
       <button class="linkbtn" data-action="cart-remove" data-i="${i}">حذف</button></span></div>`).join('')
       + `<div class="cartline" style="font-size:1.1rem"><span>الإجمالي</span><span class="num">${L.money(total)}</span></div>
+         <div class="field" style="margin-top:10px"><label for="pos-pay">طريقة الدفع</label>
+           <select id="pos-pay" data-pos-pay>${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${posPayMethod === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
          <button class="btn primary block" style="margin-top:12px" data-action="checkout">إتمام البيع — ${L.money(total)}</button>`
       : '<p style="color:var(--muted);margin:0">السلة فاضية — دوس على صنف فوق عشان تبدأ البيع.</p>'}
   </div>
   ${db.sales.length ? `<div class="section-head"><h2>آخر المبيعات</h2></div>${db.sales.slice(0, 5).map(s =>
-    `<div class="itemrow"><div class="grow"><h3>${s.items.map(i => `${esc(i.name)} ×${i.qty}`).join('، ')}</h3><p>${fmtDate(s.at)}</p></div><b class="num">${L.money(s.total)}</b></div>`).join('')}` : ''}`;
+    `<div class="itemrow"><div class="grow"><h3>${s.items.map(i => `${esc(i.name)} ×${i.qty}`).join('، ')}</h3><p>${fmtDate(s.at)} · ${esc(L.payMethodLabel(s.payMethod))}</p></div><b class="num">${L.money(s.total)}</b></div>`).join('')}` : ''}`;
 }
 
 function vInventory() {
@@ -415,6 +467,9 @@ function vReports() {
   const revPrev7 = db.jobs.filter(j => inPrev7(j.deliveredAt)).reduce((s, j) => s + L.jobTotals(j).total, 0)
     + db.sales.filter(s => inPrev7(s.at)).reduce((s, x) => s + x.total, 0);
   const warranties = db.jobs.map(j => ({ j, w: L.warrantyState(j) })).filter(x => x.w);
+  const payRows = L.paymentBreakdown(db).filter(x => x.total > 0);
+  const comms = L.techCommissions(db.jobs, db.users);
+  const rStats = L.ratingStats(db.jobs);
   return `<h2 class="view-title">التقارير</h2><p class="view-sub">الربح الحقيقي بعد تكلفة القطع والمصروفات — مش بس اللي دخل الكاش.</p>
   <section class="hero"><p class="k">الربح الحقيقي الكلي</p><p class="big num" ${p.revenue ? `title="${L.money(p.profit)}"` : ''}>${p.revenue ? L.moneyCompact(p.profit) : 'لسه مفيش إيراد'}</p>
     <div class="row"><span class="pill">إيراد ${L.money(p.revenue)}</span><span class="pill">تكلفة قطع وبضاعة ${L.money(p.cogs)}</span><span class="pill">مصروفات ${L.money(p.expenses)}</span></div>
@@ -428,9 +483,15 @@ function vReports() {
     <tr><th>الصافي</th><th class="num">${L.money(p.profit)}</th></tr></table></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0">إيراد آخر 7 أيام</h3>
     <div class="bars">${days.map(d => `<div class="bar ${d.today ? 'today' : ''}"><span class="num">${d.rev ? L.moneyCompact(d.rev).replace(' ج.م', '') : ''}</span><i style="height:${Math.max(3, d.rev / max * 78)}%"></i><span>${d.label}</span></div>`).join('')}</div></div>
-  <div class="section-head"><h2>أداء الفنيين</h2></div>
-  ${techs.map(({ u, open, done, profit, mins }) => `<div class="itemrow"><div class="grow"><h3>${esc(u.name)}</h3>
-    <p>${[open ? `مفتوح ${open}` : '', done ? `اتسلّم ${done}` : '', mins ? `وقت شغل ${L.fmtDuration(mins)}` : ''].filter(Boolean).join(' · ') || 'لسه مفيش شغل متسجل'}</p></div><b class="num">${L.money(profit)}</b></div>`).join('')}
+  <div class="section-head"><h2>أداء الفنيين والعمولات</h2></div>
+  ${techs.map(({ u, open, done, profit, mins }) => {
+    const c = comms.find(x => x.userId === u.id);
+    const commTxt = c && c.pct > 0 ? ` · عمولة ${c.pct}%: ${L.money(c.commission)}` : '';
+    return `<div class="itemrow"><div class="grow"><h3>${esc(u.name)}</h3>
+    <p>${[open ? `مفتوح ${open}` : '', done ? `اتسلّم ${done}` : '', mins ? `وقت شغل ${L.fmtDuration(mins)}` : ''].filter(Boolean).join(' · ') || 'لسه مفيش شغل متسجل'}${commTxt}</p></div><b class="num">${L.money(profit)}</b></div>`;
+  }).join('')}
+  ${payRows.length ? `<div class="section-head"><h2>توزيع طرق الدفع</h2></div><div class="card"><table>${payRows.map(x => `<tr><td>${esc(x.label)} (${x.count})</td><td class="num">${L.money(x.total)}</td></tr>`).join('')}</table></div>` : ''}
+  ${rStats.count > 0 ? `<div class="section-head"><h2>تقييمات العملاء</h2></div><div class="card"><p style="margin:0">المتوسط: <b class="num">${rStats.avg} / 5</b> (${rStats.count} تقييم)</p></div>` : ''}
   <div class="section-head"><h2>المصروفات</h2></div>
   ${db.expenses.length ? db.expenses.map(e => `<div class="itemrow"><div class="grow"><h3>${esc(e.label)}</h3><p>${fmtDate(e.at)}</p></div><b class="num">− ${L.money(e.amount)}</b></div>`).join('') : '<div class="empty"><b>مفيش مصروفات متسجلة</b>ضيف أول مصروف من النموذج اللي تحت عشان الربح الحقيقي يبقى دقيق.</div>'}
   <form class="form card" style="margin-top:12px"><h3 style="margin:0">إضافة مصروف</h3>
@@ -450,6 +511,10 @@ let moreSub = null;
 function vMore() {
   if (moreSub === 'inventory') return vInventory();
   if (moreSub === 'reports') return vReports();
+  const usedBytes = estimateStorageBytes();
+  const storageWarn = usedBytes > 2_500_000
+    ? `<p class="notice warn" style="margin-top:12px">مساحة التخزين المحلية قربت من الحد (${(usedBytes / 1_048_576).toFixed(1)} ميجا من ~5 ميجا). صدّر نسخة احتياطية وامسح تذاكر/صور قديمة.</p>`
+    : '';
   return `<h2 class="view-title">المزيد</h2><p class="view-sub">المخزون والتقارير والنسخ الاحتياطي وإعدادات الورشة.</p>
   <div class="menu-list">
     <button data-action="goto" data-view="more" data-sub="inventory">${icon('box')}<span>المخزون<small>${db.inventory.filter(L.isLowStock).length ? `${db.inventory.filter(L.isLowStock).length} صنف منخفض · ` : ''}قيمة المخزون ${L.moneyCompact(L.stockValue(db.inventory))}</small></span></button>
@@ -457,13 +522,22 @@ function vMore() {
     <button data-action="switch-user">${icon('users')}<span>تبديل المستخدم<small>الحالي: ${esc(me().name)} — الدخول برقم سري PIN</small></span></button>
     <button data-action="change-pin">${icon('lock')}<span>تغيير رقمي السري<small>للمستخدم الحالي — هيطلب الرقم الحالي الأول لو موجود</small></span></button>
   </div>
-  <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار</h3>
-    <table><tr><th>الاسم</th><th>الدور</th><th>PIN</th></tr>
-    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr" aria-label="مخفي">••••</td></tr>`).join('')}</table>
+  ${storageWarn}
+  <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار والعمولات</h3>
+    <table><tr><th>الاسم</th><th>الدور</th><th>عمولة %</th><th>PIN</th></tr>
+    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td>
+      <td>${can('all') && u.role !== 'cashier' ? `<input type="number" min="0" max="100" value="${Number(u.commissionPct) || 0}" data-comm-id="${u.id}" aria-label="نسبة عمولة ${esc(u.name)}" style="min-height:36px;width:72px;padding:4px 8px">` : (u.role !== 'cashier' ? `<span class="num">${Number(u.commissionPct) || 0}%</span>` : '—')}</td>
+      <td class="num ltr" aria-label="مخفي">••••</td></tr>`).join('')}</table>
     <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">مفيش PIN افتراضي: كل مستخدم بيختار رقمه أول مرة يبدّل أو يفتح رمز قفل، وبيتحفظ مشفّر (PBKDF2) على الجهاز ده بس — قفل شاشة محلي، مش نظام صلاحيات سيرفر.</p></div>
-  <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية</h3>
-    <div class="btnrow"><button class="btn petrol" data-action="export">${icon('backup', 19)} تصدير نسخة</button>
+  <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية والتصدير</h3>
+    <div class="btnrow"><button class="btn petrol" data-action="export">${icon('backup', 19)} تصدير نسخة JSON</button>
     <label class="btn" style="position:relative">استيراد نسخة<input type="file" accept="application/json" data-import style="position:absolute;inset:0;opacity:0;cursor:pointer" aria-label="استيراد نسخة احتياطية"></label></div>
+    <div class="btnrow" style="margin-top:8px">
+      <button class="btn small" data-action="export-csv" data-kind="jobs">CSV التذاكر</button>
+      <button class="btn small" data-action="export-csv" data-kind="inventory">CSV المخزون</button>
+      <button class="btn small" data-action="export-csv" data-kind="sales">CSV المبيعات</button>
+      <button class="btn small" data-action="export-csv" data-kind="expenses">CSV المصروفات</button>
+    </div>
     <p style="color:var(--muted);font-size:.85rem">البيانات عايشة على الجهاز ده (localStorage). صدّر نسخة كل فترة واحفظها برّه الجهاز. رمز قفل أي جهاز مش بيطلع كنص صريح (مشفّر لنفس الجهاز بس)، وأرقام PIN للمستخدمين مش بتطلع في النسخة خالص — بعد الاستيراد كل مستخدم بيختار رقمه من جديد.</p>
     <button class="btn small danger" data-action="reset-demo">رجوع لبيانات تجريبية جديدة</button></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">بيانات الورشة</h3>
@@ -498,14 +572,42 @@ function vPortal(job, mode) {
         : job.quoteState === 'approved' ? '<p class="notice ok" style="margin-top:12px">وافقت على التكلفة والإصلاح شغال.</p>'
         : job.quoteState === 'declined' ? '<p class="notice danger" style="margin-top:12px">رفضت عرض السعر — كلّم الورشة عشان تستلم جهازك.</p>' : ''}
     </div>
-    <p style="text-align:center;color:var(--muted);font-size:.88rem">مواعيد الورشة: ${esc(db.shop.hours)}<br>صفحة العميل دي محاكاة محلية — أونلاين هتتفتح من أي موبايل بالرابط نفسه.</p>
+    ${job.customerNotes ? `<div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">ملاحظة من الورشة</h3><p style="margin:0">${esc(job.customerNotes)}</p></div>` : ''}
+    ${job.status === 'delivered' ? `<div class="card" style="margin-top:12px"><h3 style="margin:0 0 8px">تقييم الخدمة</h3>
+      ${job.rating ? `<p class="notice ok" style="margin:0">شكرًا لتقييمك: <b>${job.rating.stars} / 5 ★</b>${job.rating.comment ? ` — «${esc(job.rating.comment)}»` : ''}</p>`
+      : `<div class="stars" role="group" aria-label="اختر عدد النجوم">${[1, 2, 3, 4, 5].map(n =>
+        `<button type="button" data-action="rate-stars" data-v="${n}" aria-pressed="${portalRating >= n}" aria-label="${n} نجوم">★</button>`).join('')}</div>
+        <div class="field"><label for="rate-cmt">ملاحظة سريعة (اختياري)</label><input id="rate-cmt" type="text" maxlength="300" placeholder="رأيك في الخدمة أو الوقت…"></div>
+        <button class="btn petrol block" style="margin-top:8px" data-action="rate-submit" data-id="${job.id}">إرسال التقييم (${portalRating}/5)</button>`}
+    </div>` : ''}
+    <p style="text-align:center;color:var(--muted);font-size:.88rem">مواعيد الورشة: ${esc(db.shop.hours)}<br>صفحة العميل دي محاكاة محلية على نفس الجهاز — أونلاين هتتفتح من أي موبايل بالرابط نفسه.</p>
   </div>`;
+}
+
+function openSearchSheet() {
+  captureFocus();
+  const q = searchQuery.trim().toLowerCase();
+  const hits = q
+    ? db.jobs.filter(j => [j.code, j.customerName, j.phone, j.brand, j.model, j.imei].join(' ').toLowerCase().includes(q)).slice(0, 20)
+    : db.jobs.slice(0, 8);
+  sheet = `<div class="sheet-wrap" data-action="sheet-bg"><section class="sheet" role="dialog" aria-modal="true" aria-label="بحث سريع في التذاكر">
+    <div class="grab"></div><div class="sheet-head"><h2>بحث سريع (Ctrl+K)</h2>
+    <button class="iconbtn" data-action="close-sheet" aria-label="إغلاق">✕</button></div>
+    <div class="field"><label for="quick-q">الكود، الاسم، الموبايل، الموديل، أو IMEI</label>
+      <input id="quick-q" type="search" data-quick-search value="${esc(searchQuery)}" placeholder="اكتب للبحث الفوري…"></div>
+    <div style="margin-top:12px">${hits.length ? hits.map(j => `<div class="itemrow"><div class="grow">
+      <h3>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h3>
+      <p><span class="code ltr">${esc(j.code)}</span> · ${esc(L.statusOf(j.status).label)} · ${esc(j.phone)}</p></div>
+      <button class="btn small petrol" data-action="open-job" data-id="${j.id}">فتح</button></div>`).join('')
+      : '<p style="color:var(--muted);text-align:center">مفيش نتائج مطابقة.</p>'}</div>
+  </section></div>`;
 }
 
 /* ---------------- PIN gate ---------------- */
 let pinState = null; // {purpose, userId?, jobId?, entered}
 let pinFails = 0, pinLockUntil = 0; // rate-limit: local PIN attempts
 function openPin(purpose, opts = {}) {
+  captureFocus();
   pinState = { purpose, entered: '', ...opts };
   renderPin();
 }
@@ -619,8 +721,9 @@ document.addEventListener('click', async e => {
     case 'jobs-filter': jobsFilter = el.dataset.f; jobsLimit = 50; render(); break;
     case 'jobs-more': jobsLimit += 50; render(); break;
     case 'open-job': openJobSheet(id); render(); break;
-    case 'close-sheet': sheet = null; pinState = null; render(); break;
-    case 'sheet-bg': if (e.target === el) { sheet = null; render(); } break;
+    case 'open-search': openSearchSheet(); render(); setTimeout(() => { const elQ = $('#quick-q'); if (elQ) elQ.focus(); }, 20); break;
+    case 'close-sheet': closeSheet(); break;
+    case 'sheet-bg': if (e.target === el) closeSheet(); break;
     case 'move': moveJob(id, Number(el.dataset.dir)); break;
     case 'set-status': {
       const st = el.dataset.status;
@@ -641,7 +744,22 @@ document.addEventListener('click', async e => {
       save(); openJobSheet(id); render(); break; }
     case 'save-money':
       job.labor = nonNeg($('#labor').value); job.paid = nonNeg($('#paid').value); job.discount = nonNeg($('#discount').value);
+      job.payMethod = $('#pay-method')?.value || job.payMethod || 'cash';
       save(); openJobSheet(id); render(); toast('اتحفظت المبالغ'); break;
+    case 'save-notes':
+      job.internalNotes = ($('#notes-internal')?.value || '').slice(0, 2000);
+      job.customerNotes = ($('#notes-customer')?.value || '').slice(0, 2000);
+      save(); openJobSheet(id); render(); toast('اتحفظت الملاحظات'); break;
+    case 'post-check': {
+      job.postChecklist = job.postChecklist || {};
+      job.postChecklist[el.dataset.i] = el.dataset.val;
+      save(); openJobSheet(id); render(); break; }
+    case 'rate-stars': portalRating = Number(el.dataset.v) || 5; render(); break;
+    case 'rate-submit': {
+      const r = L.rateJob(job, portalRating, $('#rate-cmt')?.value || '');
+      if (!r.ok) { toast(r.error); break; }
+      job.history.push({ at: nowISO(), text: `تقييم العميل: ${r.rating.stars}/5 نجوم` });
+      save(); render(); toast('شكرًا لتقييمك'); break; }
     case 'send-quote':
       job.quoteState = 'pending'; job.token = L.makeToken();
       if (job.status === 'diagnosing' || job.status === 'received') setStatus(job, 'waiting_approval', 'اتبعت عرض سعر للعميل');
@@ -690,7 +808,7 @@ document.addEventListener('click', async e => {
       if (!L.deductStock(db.inventory, cart).ok) {
         cart = cart.map(c => ({ ...c, qty: Math.min(c.qty, (db.inventory.find(i => i.id === c.itemId) || {}).qty || 0) })).filter(c => c.qty > 0);
         render(); toast('كمية في السلة كانت أكبر من المتاح — اتظبطت، راجعها وكمّل'); break; }
-      db.sales.unshift({ id: L.uid('sale'), at: nowISO(), items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0) });
+      db.sales.unshift({ id: L.uid('sale'), at: nowISO(), payMethod: posPayMethod, items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0) });
       cart = []; save(); render(); toast('اتسجل البيع واتخصم من المخزون'); break; }
     case 'qty': { const item = db.inventory.find(i => i.id === id); if (!item) break; item.qty = Math.max(0, item.qty + Number(el.dataset.d)); save(); render(); break; }
     case 'add-item': {
@@ -714,10 +832,35 @@ document.addEventListener('click', async e => {
       if (pinState.entered.length === 4) await pinDone(); else renderPin();
       break; }
     case 'export': {
-      const blob = new Blob([JSON.stringify({ app: 'salihha', version: 1, exportedAt: nowISO(), data: L.stripCredentials(db) }, null, 2)], { type: 'application/json' });
-      const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob);
-      aEl.download = `salihha-backup-${new Date().toISOString().slice(0, 10)}.json`; aEl.click();
-      URL.revokeObjectURL(aEl.href); toast('نزلت النسخة الاحتياطية'); break; }
+      downloadTextFile(`salihha-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'salihha', version: 1, exportedAt: nowISO(), data: L.stripCredentials(db) }, null, 2), 'application/json');
+      toast('نزلت النسخة الاحتياطية'); break; }
+    case 'export-csv': {
+      const kind = el.dataset.kind;
+      const d = new Date().toISOString().slice(0, 10);
+      if (kind === 'jobs') {
+        downloadTextFile(`salihha-jobs-${d}.csv`, L.toCsv(db.jobs, [
+          { label: 'الكود', key: 'code' }, { label: 'العميل', key: 'customerName' }, { label: 'الموبايل', key: 'phone' },
+          { label: 'الجهاز', get: j => `${j.brand || ''} ${j.model || ''}`.trim() }, { label: 'الحالة', get: j => L.statusOf(j.status).label },
+          { label: 'الإجمالي', get: j => L.jobTotals(j).total }, { label: 'المدفوع', get: j => L.jobTotals(j).paid },
+          { label: 'المتبقي', get: j => L.jobTotals(j).remaining }, { label: 'الدفع', get: j => L.payMethodLabel(j.payMethod) },
+          { label: 'تاريخ الاستلام', key: 'createdAt' },
+        ]), 'text/csv;charset=utf-8');
+      } else if (kind === 'inventory') {
+        downloadTextFile(`salihha-inventory-${d}.csv`, L.toCsv(db.inventory, [
+          { label: 'الصنف', key: 'name' }, { label: 'الفئة', key: 'cat' }, { label: 'الكمية', key: 'qty' },
+          { label: 'سعر التكلفة', key: 'cost' }, { label: 'سعر البيع', key: 'price' }, { label: 'حد التنبيه', key: 'minQty' },
+        ]), 'text/csv;charset=utf-8');
+      } else if (kind === 'sales') {
+        downloadTextFile(`salihha-sales-${d}.csv`, L.toCsv(db.sales, [
+          { label: 'التاريخ', key: 'at' }, { label: 'الأصناف', get: s => (s.items || []).map(i => `${i.name} x${i.qty}`).join(' | ') },
+          { label: 'الإجمالي', key: 'total' }, { label: 'الدفع', get: s => L.payMethodLabel(s.payMethod) },
+        ]), 'text/csv;charset=utf-8');
+      } else if (kind === 'expenses') {
+        downloadTextFile(`salihha-expenses-${d}.csv`, L.toCsv(db.expenses, [
+          { label: 'التاريخ', key: 'at' }, { label: 'البند', key: 'label' }, { label: 'المبلغ', key: 'amount' },
+        ]), 'text/csv;charset=utf-8');
+      }
+      toast('نزل ملف CSV'); break; }
     case 'reset-demo': if (confirm('هنمسح البيانات الحالية ونرجع لبيانات تجريبية. متأكد؟')) { db = seed(); cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); } break;
   }
 });
@@ -727,11 +870,18 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (el.hasAttribute('data-search')) { jobsQuery = el.value; jobsLimit = 50;
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 150); }
+  if (el.hasAttribute('data-quick-search')) { searchQuery = el.value;
+    clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; openSearchSheet(); render(); const q = $('#quick-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 120); }
   if (el.dataset.draft && draft) draft[el.dataset.draft] = el.value;
   if (el.dataset.check !== undefined && draft) draft.checklist[el.dataset.check] = el.checked;
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.hasAttribute('data-pos-pay')) { posPayMethod = el.value || 'cash'; }
+  if (el.dataset.commId && can('all')) {
+    const u = db.users.find(x => x.id === el.dataset.commId);
+    if (u) { u.commissionPct = Math.min(100, Math.max(0, Number(el.value) || 0)); save(); toast(`اتحفظت عمولة ${u.name}`); }
+  }
   if (el.dataset.photo !== undefined && el.files?.[0]) {
     const img = new Image();
     img.onload = () => { // تصغير الصورة قبل التخزين المحلي
@@ -768,7 +918,13 @@ document.addEventListener('drop', e => {
   }
 });
 window.addEventListener('hashchange', () => { sheet = null; render(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) { sheet = null; pinState = null; render(); } });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && sheet) { closeSheet(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (!location.hash.match(/^#(track|approve)\//)) { openSearchSheet(); render(); setTimeout(() => { const elQ = $('#quick-q'); if (elQ) elQ.focus(); }, 20); }
+  }
+});
 
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

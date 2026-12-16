@@ -20,6 +20,15 @@ export const CHECKLIST = [
   'الشبكة والواي فاي', 'البطارية منتفخة؟', 'خدوش أو صدمات ظاهرة', 'فيه مياه دخلت الجهاز؟',
 ];
 
+export const PAYMENT_METHODS = [
+  { id: 'cash', label: 'نقدي' },
+  { id: 'instapay', label: 'إنستاباي' },
+  { id: 'wallet', label: 'محفظة إلكترونية' },
+  { id: 'card', label: 'بطاقة' },
+];
+export const payMethodLabel = id => (PAYMENT_METHODS.find(m => m.id === id) || PAYMENT_METHODS[0]).label;
+export const POST_CHECK_STATES = ['untested', 'ok', 'issue'];
+
 export const money = n => `${Math.round(Number(n) || 0).toLocaleString('en-US')} ج.م`;
 // أرقام كبيرة في عناوين الداشبورد: مختصرة بدون كسور عشان ما تفيضش (الرقم الدقيق في التفاصيل)
 export const moneyCompact = n => { const v = Math.round(Number(n) || 0);
@@ -231,6 +240,10 @@ export function validateBackup(obj) {
       || j.parts.some(pt => !isObj(pt) || !numOk(pt.price) || !numOk(pt.cost) || !numOk(pt.qty, 10000))))
       return bad('فيه قطع تالفة في النسخة — اترفضت');
     if (!strOk(j.customerName, 200) || !strOk(j.phone, 40) || !strOk(j.issue, 2000)) return bad('فيه نصوص تالفة/طويلة جدًا — اترفضت النسخة');
+    if (!strOk(j.internalNotes, 2000) || !strOk(j.customerNotes, 2000)) return bad('فيه ملاحظات تالفة/طويلة جدًا — اترفضت النسخة');
+    if (j.payMethod != null && !PAYMENT_METHODS.some(m => m.id === j.payMethod)) return bad('طريقة دفع غير معروفة — اترفضت النسخة');
+    if (j.rating != null && (!isObj(j.rating) || typeof j.rating.stars !== 'number' || j.rating.stars < 1 || j.rating.stars > 5 || !strOk(j.rating.comment, 300)))
+      return bad('تقييم تالف في النسخة — اترفضت');
   }
   { const ids = new Set(), codes = new Set();
     for (const j of d.jobs) {
@@ -244,7 +257,7 @@ export function validateBackup(obj) {
   }
   if (d.users != null && (!Array.isArray(d.users) || d.users.length > 50
     || d.users.some(u => !isObj(u) || !strOk(u.id, 80) || !u.id || !strOk(u.name, 120)
-      || !['owner', 'tech', 'cashier'].includes(u.role))))
+      || !['owner', 'tech', 'cashier'].includes(u.role) || (u.commissionPct != null && !numOk(u.commissionPct, 100)))))
     return bad('فيه مستخدم تالف في النسخة — اترفضت');
   for (const k of ['sales', 'expenses']) {
     if (d[k] != null && (!Array.isArray(d[k]) || d[k].length > 50000
@@ -391,4 +404,60 @@ export function qrMatrix(text) {
   for (let i = 8; i < 15; i++) m[8][size - 15 + i] = fbit(i);
   m[size - 8][8] = 1;
   return m;
+}
+
+/* ---------- Competitor-inspired pure helpers (payments, commissions, ratings, CSV) ---------- */
+export function paymentBreakdown({ jobs = [], sales = [] } = {}) {
+  const totals = new Map(PAYMENT_METHODS.map(m => [m.id, { id: m.id, label: m.label, repairs: 0, pos: 0, total: 0, count: 0 }]));
+  for (const j of jobs) {
+    if (j.status === 'cancelled') continue;
+    const paid = Math.max(0, Number(j.paid) || 0);
+    if (!paid) continue;
+    const row = totals.get(j.payMethod) || totals.get('cash');
+    row.repairs += paid; row.total += paid; row.count++;
+  }
+  for (const s of sales) {
+    const amt = Math.max(0, Number(s.total) || 0);
+    if (!amt) continue;
+    const row = totals.get(s.payMethod) || totals.get('cash');
+    row.pos += amt; row.total += amt; row.count++;
+  }
+  return [...totals.values()];
+}
+
+export function techCommissions(jobs = [], users = []) {
+  return users.filter(u => u.role !== 'cashier').map(u => {
+    const pct = Math.min(100, Math.max(0, Number(u.commissionPct) || 0));
+    const done = jobs.filter(j => j.techId === u.id && j.status === 'delivered');
+    const laborTotal = done.reduce((s, j) => s + Math.max(0, Number(j.labor) || 0), 0);
+    const commission = Math.round(laborTotal * pct / 100);
+    return { userId: u.id, name: u.name, pct, done: done.length, laborTotal, commission };
+  });
+}
+
+export function rateJob(job, stars, comment = '', now = new Date()) {
+  if (!job || job.status !== 'delivered') return { ok: false, error: 'التقييم متاح بعد التسليم بس' };
+  const s = Math.round(Number(stars));
+  if (!Number.isFinite(s) || s < 1 || s > 5) return { ok: false, error: 'اختار تقييم من 1 لـ 5' };
+  job.rating = { stars: s, comment: String(comment || '').trim().slice(0, 300), at: now.toISOString() };
+  return { ok: true, rating: job.rating };
+}
+
+export function ratingStats(jobs = []) {
+  const rated = jobs.filter(j => j.rating && j.rating.stars >= 1 && j.rating.stars <= 5);
+  if (!rated.length) return { count: 0, avg: 0 };
+  const sum = rated.reduce((s, j) => s + j.rating.stars, 0);
+  return { count: rated.length, avg: Math.round((sum / rated.length) * 10) / 10 };
+}
+
+export function csvCell(v) {
+  let s = String(v ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@\t\r]/.test(s.trimStart())) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+export function toCsv(rows = [], headers = []) {
+  const head = headers.map(h => csvCell(h.label)).join(',');
+  const body = rows.map(r => headers.map(h => csvCell(typeof h.get === 'function' ? h.get(r) : r[h.key])).join(','));
+  return '\uFEFF' + [head, ...body].join('\r\n');
 }

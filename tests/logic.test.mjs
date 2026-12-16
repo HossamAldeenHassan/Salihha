@@ -179,3 +179,51 @@ test('backup deep validation: corrupt types rejected, export strips PIN secrets'
   assert.ok(!('pin' in stripped.users[0]) && !('pinHash' in stripped.users[0]));
   assert.equal(stripped.users[0].pinMustSet, true);
 });
+
+import { createLock } from '../js/lock.js';
+
+test('طرق الدفع وتوزيع المبالغ وعمولة الفني والتقييم', () => {
+  const bd = L.paymentBreakdown({
+    jobs: [
+      { status: 'repairing', paid: 200, payMethod: 'instapay' },
+      { status: 'delivered', paid: 500, payMethod: 'cash' },
+      { status: 'cancelled', paid: 999, payMethod: 'wallet' },
+    ],
+    sales: [{ total: 300, payMethod: 'instapay' }, { total: 100 }],
+  });
+  const byId = Object.fromEntries(bd.map(x => [x.id, x]));
+  assert.equal(byId.instapay.total, 500);
+  assert.equal(byId.cash.total, 600);
+  assert.equal(byId.wallet.total, 0);
+
+  const comms = L.techCommissions([
+    { techId: 'u_tech', status: 'delivered', labor: 400 },
+    { techId: 'u_tech', status: 'repairing', labor: 999 },
+  ], [{ id: 'u_tech', name: 'كريم', role: 'tech', commissionPct: 25 }, { id: 'u_cash', name: 'سارة', role: 'cashier', commissionPct: 10 }]);
+  assert.equal(comms.length, 1);
+  assert.equal(comms[0].commission, 100);
+
+  const j = { status: 'ready' };
+  assert.equal(L.rateJob(j, 5).ok, false);
+  j.status = 'delivered';
+  assert.equal(L.rateJob(j, 6).ok, false);
+  assert.equal(L.rateJob(j, 5, 'ممتاز').ok, true);
+  assert.deepEqual(L.ratingStats([j, { status: 'delivered' }]), { count: 1, avg: 5 });
+});
+
+test('تصدير CSV بعلامة BOM وحماية ضد حقن الصيغ (Formula Injection)', () => {
+  const csv = L.toCsv(
+    [{ name: '=CMD()', note: '+1+2', safe: 'عادي "نص"' }],
+    [{ label: 'الاسم', key: 'name' }, { label: 'ملاحظة', key: 'note' }, { label: 'وصف', key: 'safe' }],
+  );
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('"\'=CMD()"'));
+  assert.ok(csv.includes('"\'+1+2"'));
+  assert.ok(csv.includes('"عادي ""نص"""'));
+});
+
+test('تشفير رمز القفل يرفض المعطوب بأمان ولا يكشف نصًا صريحًا', async () => {
+  const lock = createLock('test_lock_key');
+  assert.equal(await lock.decryptLock(null), null);
+  await assert.rejects(() => lock.decryptLock({ iv: '', data: 'abc' }), /INVALID_CIPHER/);
+});

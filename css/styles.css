@@ -28,6 +28,20 @@ bdi,.ltr{direction:ltr;unicode-bidi:isolate}
 .brand p{margin:0;font-size:.8rem;color:#bcd6d2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .userchip{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:999px;padding:7px 12px;min-height:44px;font-size:.85rem;font-weight:700}
 .userchip .dot{width:9px;height:9px;border-radius:50%;background:#4ade80}
+.topbtn{display:grid;place-items:center;width:44px;height:44px;flex:0 0 44px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff}
+.topbtn svg{width:20px;height:20px}
+.postlist{display:grid;gap:8px;margin-top:8px}
+.postrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:12px;background:var(--surface);flex-wrap:wrap}
+.postrow b{font-size:.86rem}
+.postbtns{display:flex;gap:4px}
+.postbtns button{min-height:36px;padding:4px 9px;border-radius:9px;border:1px solid var(--border);background:var(--bg);font-size:.78rem;font-weight:800}
+.postbtns button[aria-pressed="true"][data-val="ok"]{background:var(--ok-soft);color:var(--ok);border-color:var(--ok)}
+.postbtns button[aria-pressed="true"][data-val="issue"]{background:var(--danger-soft);color:var(--danger);border-color:var(--danger)}
+.postbtns button[aria-pressed="true"][data-val="untested"]{background:var(--surface2);color:var(--ink);border-color:var(--muted)}
+.stars{display:flex;gap:6px;margin:8px 0}
+.stars button{min-width:44px;min-height:44px;border-radius:12px;border:1px solid var(--border);background:var(--surface);font-size:1.25rem}
+.stars button[aria-pressed="true"]{background:var(--warn-soft);border-color:var(--warn)}
+details.fold summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;align-items:center;justify-content:space-between}
 main{max-width:1080px;margin:0 auto;padding:var(--s4) var(--s4) calc(var(--nav-h) + 34px)}
 .view-title{font-size:1.3rem;margin:4px 0 2px}
 .view-sub{color:var(--muted);margin:0 0 14px;font-size:.92rem}

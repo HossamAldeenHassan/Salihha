@@ -150,3 +150,12 @@ test('worst-day: إعادة التسليم no-op — الضمان ما بيتم�
   assert.equal(job.lockCipher, null);
   assert.equal(job.history.filter(h => h.text.includes('اتمسح رمز قفل')).length, 1);
 });
+
+test('worst-day: رفض النسخة الاحتياطية لو فيها طريقة دفع أو تقييم أو عمولة فاسدة', () => {
+  const mk = patch => ({ app: 'salihha', data: { jobs: [{ id: 'j1', status: 'delivered', ...patch }], inventory: [] } });
+  assert.equal(L.validateBackup(mk({ payMethod: 'bitcoin' })).ok, false);
+  assert.equal(L.validateBackup(mk({ rating: { stars: 9, comment: '' } })).ok, false);
+  assert.equal(L.validateBackup(mk({ internalNotes: 'x'.repeat(2500) })).ok, false);
+  assert.equal(L.validateBackup({ app: 'salihha', data: { jobs: [], inventory: [], users: [{ id: 'u1', name: 'فني', role: 'tech', commissionPct: 150 }] } }).ok, false);
+  assert.equal(L.validateBackup(mk({ payMethod: 'instapay', rating: { stars: 5, comment: 'تمام' }, internalNotes: 'ملاحظة فنية' })).ok, true);
+});
