@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+node_modules/
+.desloppify/
+graphify-out/

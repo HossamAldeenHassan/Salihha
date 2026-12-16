@@ -460,7 +460,7 @@ function vMore() {
   </div>
   <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار (تجريبي)</h3>
     <table><tr><th>الاسم</th><th>الدور</th><th>PIN التجريبي</th></tr>
-    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr">${esc(u.pin)}</td></tr>`).join('')}</table>
+    ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr" aria-label="مخفي">••••</td></tr>`).join('')}</table>
     <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">الـPIN هنا قفل شاشة تجريبي على جهاز واحد، مش نظام صلاحيات حقيقي. أونلاين كل مستخدم هيبقى له حساب وكلمة سر على السيرفر.</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية</h3>
     <div class="btnrow"><button class="btn petrol" data-action="export">${icon('backup', 19)} تصدير نسخة</button>
@@ -505,6 +505,7 @@ function vPortal(job, mode) {
 
 /* ---------------- PIN gate ---------------- */
 let pinState = null; // {purpose, userId?, jobId?, entered}
+let pinFails = 0, pinLockUntil = 0; // rate-limit: local PIN attempts
 function openPin(purpose, opts = {}) {
   pinState = { purpose, entered: '', ...opts };
   renderPin();
@@ -526,13 +527,14 @@ function renderPin() {
   render(true);
 }
 async function pinDone() {
+  if (Date.now() < pinLockUntil) { pinState.entered=''; toast('محاولات كتير — استنى شوية وحاول تاني'); renderPin(); return; }
   const { purpose, entered, userId, jobId } = pinState;
   if (purpose === 'switch') {
     const u = db.users.find(x => x.id === userId);
-    if (u && u.pin === entered) { currentUserId = u.id; localStorage.setItem(USER_KEY, u.id); sheet = null; pinState = null; toast(`أهلاً ${u.name}`); render(); }
-    else { pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); }
+    if (u && u.pin === entered) { pinFails=0; currentUserId = u.id; localStorage.setItem(USER_KEY, u.id); sheet = null; pinState = null; toast(`أهلاً ${u.name}`); render(); }
+    else { pinFails++; if (pinFails>=5){pinLockUntil=Date.now()+30000; pinFails=0;} pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); }
   } else if (purpose === 'reveal') {
-    if (me().pin !== entered) { pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); return; }
+    if (me().pin !== entered) { pinFails++; if (pinFails>=5){pinLockUntil=Date.now()+30000; pinFails=0;} pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); return; }
     const j = jobById(jobId); sheet = null; pinState = null; openJobSheet(jobId); render();
     try {
       const plain = await decryptLock(j.lockCipher);
