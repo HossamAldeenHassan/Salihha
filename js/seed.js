@@ -5,9 +5,9 @@ const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return 
 /* ---------------- Seed demo data (تواريخ نسبية عشان التنبيهات تشتغل دايمًا) ---------------- */
 export function seed() {
   const users = [
-    { id: 'u_owner', name: 'حسام (المالك)', role: 'owner', pin: '1234' },
-    { id: 'u_tech', name: 'كريم — فني', role: 'tech', pin: '2222' },
-    { id: 'u_cash', name: 'سارة — كاشير', role: 'cashier', pin: '3333' },
+    { id: 'u_owner', name: 'حسام (المالك)', role: 'owner', pinMustSet: true },
+    { id: 'u_tech', name: 'كريم — فني', role: 'tech', pinMustSet: true },
+    { id: 'u_cash', name: 'سارة — كاشير', role: 'cashier', pinMustSet: true },
   ];
   const inv = [
     ['شاشة iPhone 11 أصلية', 'قطع غيار', 1450, 2100, 4, 2], ['شاشة Samsung A52', 'قطع غيار', 980, 1500, 1, 2],

@@ -146,3 +146,36 @@ test('QR: علامات البحث والتنسيق في مكانها', () => {
   for (let i = 9; i < 15; i++) fmt |= m[14 - i][8] << i;
   assert.equal(fmt.toString(2).padStart(15, '0'), '101010000010010'); // EC=M, mask=0
 });
+
+test('PIN: PBKDF2 hash/verify, legacy needs upgrade, no plaintext stored', async () => {
+  const h = await L.hashPin('9753');
+  assert.match(h, /^pbkdf2\$120000\$/);
+  assert.ok(!h.includes('9753'));
+  assert.ok(await L.verifyPin('9753', h));
+  assert.ok(!(await L.verifyPin('9754', h)));
+  assert.equal(L.pinNeedsUpgrade(h), false);
+  assert.equal(L.pinNeedsUpgrade('0000'), true); // legacy plaintext: works once, then forced change
+  assert.ok(await L.verifyPin('0000', '0000'));
+  assert.ok(!(await L.verifyPin('0001', '0000')));
+  assert.ok(!(await L.verifyPin('9753', '')));
+  const h2 = await L.hashPin('9753');
+  assert.notEqual(h, h2); // random salt
+});
+
+test('backup deep validation: corrupt types rejected, export strips PIN secrets', () => {
+  const good = { app: 'salihha', data: { jobs: [{ id: 'j1', status: 'ready', labor: 100, paid: 0, discount: 0, parts: [] }],
+    inventory: [{ name: 'شاشة', cost: 10, price: 20, qty: 1, minQty: 2 }],
+    users: [{ id: 'u1', name: 'مالك', role: 'owner' }], sales: [], expenses: [], shop: { name: 'ورشة' } } };
+  assert.ok(L.validateBackup(good).ok);
+  const clone = o => JSON.parse(JSON.stringify(o));
+  let b = clone(good); b.data.jobs[0].status = 'bogus'; assert.ok(!L.validateBackup(b).ok);
+  b = clone(good); b.data.jobs[0].labor = -5; assert.ok(!L.validateBackup(b).ok);
+  b = clone(good); b.data.jobs[0].labor = '100'; assert.ok(!L.validateBackup(b).ok);
+  b = clone(good); b.data.inventory[0].qty = 'x'; assert.ok(!L.validateBackup(b).ok);
+  b = clone(good); b.data.users[0].role = 'admin'; assert.ok(!L.validateBackup(b).ok);
+  b = clone(good); b.data.jobs = [null]; assert.ok(!L.validateBackup(b).ok);
+  assert.ok(!L.validateBackup(JSON.parse('{"app":"salihha","data":{"jobs":[],"inventory":[],"__proto__":{"x":1}}}')).ok);
+  const stripped = L.stripPinSecrets({ users: [{ id: 'u1', pin: '0000', pinHash: 'pbkdf2$1$a$b' }] });
+  assert.ok(!('pin' in stripped.users[0]) && !('pinHash' in stripped.users[0]));
+  assert.equal(stripped.users[0].pinMustSet, true);
+});

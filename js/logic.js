@@ -162,7 +162,7 @@ export function deliverJob(job, now = new Date()) {
 // النسخة الاحتياطية ما تطلعش ببيانات دخول: PIN المستخدمين بيتمسح من التصدير
 export function stripCredentials(db) {
   const copy = structuredClone(db);
-  for (const u of copy.users || []) delete u.pin;
+  for (const u of copy.users || []) { delete u.pin; delete u.pinHash; u.pinMustSet = true; }
   return copy;
 }
 
@@ -171,37 +171,87 @@ export function stockValue(items = []) {
   return items.reduce((s, i) => s + (Number(i.cost) || 0) * (Number(i.qty) || 0), 0);
 }
 
+/* ---------- PIN: PBKDF2 (WebCrypto) — لا PIN افتراضي ولا نص صريح ----------
+   الصيغة: pbkdf2$<iterations>$<salt b64>$<hash b64>. القيم القديمة النصية
+   تُقبل مرة واحدة للتحقق ثم تُرقّى فورًا (pinNeedsUpgrade) ولا تُحفظ بعدها. */
+const b64enc = bytes => btoa(String.fromCharCode(...bytes));
+const b64dec = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+async function pbkdf2(pin, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return new Uint8Array(bits);
+}
+export async function hashPin(pin) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iterations = 120000;
+  return `pbkdf2$${iterations}$${b64enc(salt)}$${b64enc(await pbkdf2(pin, salt, iterations))}`;
+}
+export const pinNeedsUpgrade = stored => !!stored && !String(stored).startsWith('pbkdf2$');
+export async function verifyPin(pin, stored) {
+  if (!stored) return false;
+  const parts = String(stored).split('$');
+  if (parts[0] !== 'pbkdf2' || parts.length !== 4) return String(stored) === String(pin); // legacy: مرة واحدة ثم ترقية إجبارية
+  const iterations = Math.min(600000, Math.max(10000, parseInt(parts[1], 10) || 0));
+  let expected; try { expected = b64dec(parts[3]); } catch { return false; }
+  const got = await pbkdf2(pin, b64dec(parts[2]), iterations);
+  if (got.length !== expected.length) return false;
+  let diff = 0; for (let i = 0; i < got.length; i++) diff |= got[i] ^ expected[i];
+  return diff === 0;
+}
+/* النسخة الاحتياطية لا تحمل أي سر PIN (لا نص ولا هاش) — بعد الاستيراد يُعيَّن PIN جديد */
+export function stripPinSecrets(db) {
+  const copy = JSON.parse(JSON.stringify(db));
+  if (Array.isArray(copy.users)) copy.users.forEach(u => { delete u.pin; delete u.pinHash; u.pinMustSet = true; });
+  return copy;
+}
+
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const numOk = (v, max = 1e9) => v == null || (typeof v === 'number' && isFinite(v) && v >= 0 && v <= max);
+const strOk = (v, max = 500) => v == null || (typeof v === 'string' && v.length <= max);
+function hasDangerousKeys(v, depth = 0) {
+  if (!v || typeof v !== 'object' || depth > 8) return depth > 8;
+  return Object.keys(v).some(k => k === '__proto__' || k === 'constructor' || k === 'prototype'
+    || hasDangerousKeys(v[k], depth + 1));
+}
 export function validateBackup(obj) {
-  if (!obj || typeof obj !== 'object') return { ok: false, error: 'الملف مش نسخة احتياطية صالحة' };
-  // 'mafakk' = اسم النسخة الأولى قبل إعادة التسمية — قبولها يحافظ على النسخ القديمة
-  if (obj.app !== 'salihha' && obj.app !== 'mafakk') return { ok: false, error: 'دي مش نسخة «صَلِّحها»' };
-  const d = obj.data;
-  if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return { ok: false, error: 'النسخة ناقصة بيانات أساسية' };
-  // تحقق عميق: نسخة فيها null أو أكواد مكررة أو كميات سالبة كانت هتعدّي وتكسّر العرض/الحسابات بعد الاستيراد
   const bad = error => ({ ok: false, error });
-  const nonNegNum = v => v === undefined || (Number.isFinite(Number(v)) && Number(v) >= 0);
-  const ids = new Set(), codes = new Set();
+  if (!isObj(obj)) return bad('الملف مش نسخة احتياطية صالحة');
+  // 'mafakk' = اسم النسخة الأولى قبل إعادة التسمية — قبولها يحافظ على النسخ القديمة
+  if (obj.app !== 'salihha' && obj.app !== 'mafakk') return bad('دي مش نسخة «صَلِّحها»');
+  if (hasDangerousKeys(obj)) return bad('النسخة فيها مفاتيح غير آمنة — اترفضت والبيانات الحالية زي ما هي');
+  const d = obj.data;
+  if (!isObj(d) || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return bad('النسخة ناقصة بيانات أساسية');
+  if (d.jobs.length > 20000 || d.inventory.length > 20000) return bad('النسخة أكبر من الحد المعقول — اترفضت');
   for (const j of d.jobs) {
-    if (!j || typeof j !== 'object' || Array.isArray(j)) return bad('فيه تذكرة تالفة في النسخة');
-    if (typeof j.id !== 'string' || !j.id || ids.has(j.id)) return bad('فيه تذاكر بمعرّفات مكررة أو ناقصة');
-    ids.add(j.id);
-    if (typeof j.code !== 'string' || !j.code || codes.has(j.code)) return bad('فيه أكواد تتبع مكررة أو ناقصة');
-    codes.add(j.code);
-    if (j.status !== undefined && !STATUSES.some(s => s.id === j.status)) return bad('فيه حالة تذكرة غير معروفة');
-    if (![j.labor, j.discount, j.paid].every(nonNegNum)) return bad('فيه مبالغ سالبة أو تالفة');
-    if (j.parts !== undefined && (!Array.isArray(j.parts) || j.parts.some(p => !p || typeof p !== 'object' || ![p.price, p.cost, p.qty].every(nonNegNum))))
-      return bad('فيه قطع تالفة في تذكرة');
-    if (j.history !== undefined && !Array.isArray(j.history)) return bad('سجل تذكرة تالف');
+    if (!isObj(j) || !strOk(j.id, 80) || !j.id) return bad('فيه تذكرة تالفة في النسخة — اترفضت والبيانات الحالية زي ما هي');
+    if (j.status != null && !STATUSES.some(x => x.id === j.status)) return bad('فيه حالة تذكرة غير معروفة — اترفضت النسخة');
+    if (!numOk(j.labor) || !numOk(j.paid) || !numOk(j.discount)) return bad('فيه مبالغ تالفة في النسخة — اترفضت');
+    if (j.parts != null && (!Array.isArray(j.parts) || j.parts.length > 200
+      || j.parts.some(pt => !isObj(pt) || !numOk(pt.price) || !numOk(pt.cost) || !numOk(pt.qty, 10000))))
+      return bad('فيه قطع تالفة في النسخة — اترفضت');
+    if (!strOk(j.customerName, 200) || !strOk(j.phone, 40) || !strOk(j.issue, 2000)) return bad('فيه نصوص تالفة/طويلة جدًا — اترفضت النسخة');
   }
-  const invIds = new Set();
+  { const ids = new Set(), codes = new Set();
+    for (const j of d.jobs) {
+      if (ids.has(j.id)) return bad('فيه تذكرة مكررة (نفس المعرف) — اترفضت النسخة والبيانات الحالية زي ما هي');
+      ids.add(j.id);
+      if (j.code) { if (codes.has(j.code)) return bad('فيه كود تتبع مكرر — اترفضت النسخة'); codes.add(j.code); }
+    } }
   for (const i of d.inventory) {
-    if (!i || typeof i !== 'object' || Array.isArray(i)) return bad('فيه صنف مخزون تالف في النسخة');
-    if (typeof i.id !== 'string' || !i.id || invIds.has(i.id)) return bad('فيه أصناف بمعرّفات مكررة أو ناقصة');
-    invIds.add(i.id);
-    if (![i.qty, i.cost, i.price, i.minQty].every(nonNegNum)) return bad('فيه كميات أو أسعار سالبة في المخزون');
+    if (!isObj(i) || !strOk(i.name, 200) || !numOk(i.cost) || !numOk(i.price)
+      || !numOk(i.qty, 1e6) || !numOk(i.minQty, 1e6)) return bad('فيه صنف مخزون تالف — اترفضت النسخة');
   }
-  for (const k of ['sales', 'expenses', 'users'])
-    if (d[k] !== undefined && !Array.isArray(d[k])) return bad('جزء من النسخة تالف: ' + k);
+  if (d.users != null && (!Array.isArray(d.users) || d.users.length > 50
+    || d.users.some(u => !isObj(u) || !strOk(u.id, 80) || !u.id || !strOk(u.name, 120)
+      || !['owner', 'tech', 'cashier'].includes(u.role))))
+    return bad('فيه مستخدم تالف في النسخة — اترفضت');
+  for (const k of ['sales', 'expenses']) {
+    if (d[k] != null && (!Array.isArray(d[k]) || d[k].length > 50000
+      || d[k].some(x => !isObj(x) || !numOk(x.total ?? x.amount))))
+      return bad('فيه سجلات مالية تالفة — اترفضت النسخة');
+  }
+  if (d.shop != null && !isObj(d.shop)) return bad('بيانات الورشة تالفة — اترفضت النسخة');
   return { ok: true, jobs: d.jobs.length, items: d.inventory.length };
 }
 

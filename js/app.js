@@ -219,7 +219,7 @@ function vIntake() {
     <div class="btnrow"><button class="btn" data-action="intake-back">رجوع</button>
     <button class="btn primary" data-action="intake-submit">${icon('check', 20)} استلام وإنشاء تذكرة</button></div>`;
   return `<h2 class="view-title">استلام جهاز</h2><p class="view-sub">ثلاث خطوات سريعة — الهدف تخلص في دقيقتين والعميل واقف.</p>
-    ${stepsBar}<form class="form" onsubmit="return false">${body}</form>`;
+    ${stepsBar}<form class="form">${body}</form>`;
 }
 
 let submitting = false;
@@ -381,7 +381,7 @@ function vInventory() {
       <p>${esc(i.cat)} · تكلفة ${L.money(i.cost)} · بيع ${L.money(i.price)} · حد التنبيه ${i.minQty}</p></div>
     <div class="qtyctl"><button data-action="qty" data-id="${i.id}" data-d="-1" aria-label="إنقاص ${esc(i.name)}">−</button>
       <b class="num">${i.qty}</b><button data-action="qty" data-id="${i.id}" data-d="1" aria-label="زيادة ${esc(i.name)}">+</button></div></div>`).join('')}</div>
-  <form class="form card" style="margin-top:16px" onsubmit="return false"><h3 style="margin:0">إضافة صنف جديد</h3>
+  <form class="form card" style="margin-top:16px"><h3 style="margin:0">إضافة صنف جديد</h3>
     <div class="field"><label for="ni-name">الاسم</label><input id="ni-name" type="text" placeholder="شاشة / بطارية / جراب…"></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div class="field"><label for="ni-cat">النوع</label><select id="ni-cat"><option>قطع غيار</option><option>إكسسوار</option></select></div>
@@ -433,7 +433,7 @@ function vReports() {
     <p>${[open ? `مفتوح ${open}` : '', done ? `اتسلّم ${done}` : '', mins ? `وقت شغل ${L.fmtDuration(mins)}` : ''].filter(Boolean).join(' · ') || 'لسه مفيش شغل متسجل'}</p></div><b class="num">${L.money(profit)}</b></div>`).join('')}
   <div class="section-head"><h2>المصروفات</h2></div>
   ${db.expenses.length ? db.expenses.map(e => `<div class="itemrow"><div class="grow"><h3>${esc(e.label)}</h3><p>${fmtDate(e.at)}</p></div><b class="num">− ${L.money(e.amount)}</b></div>`).join('') : '<div class="empty"><b>مفيش مصروفات متسجلة</b>ضيف أول مصروف من النموذج اللي تحت عشان الربح الحقيقي يبقى دقيق.</div>'}
-  <form class="form card" style="margin-top:12px" onsubmit="return false"><h3 style="margin:0">إضافة مصروف</h3>
+  <form class="form card" style="margin-top:12px"><h3 style="margin:0">إضافة مصروف</h3>
     <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px">
       <div class="field"><label for="ex-label">البند</label><input id="ex-label" type="text" placeholder="إيجار / كهرباء / مواصلات"></div>
       <div class="field"><label for="ex-amt">المبلغ</label><input id="ex-amt" type="number" inputmode="numeric" min="0"></div></div>
@@ -455,18 +455,19 @@ function vMore() {
     <button data-action="goto" data-view="more" data-sub="inventory">${icon('box')}<span>المخزون<small>${db.inventory.filter(L.isLowStock).length ? `${db.inventory.filter(L.isLowStock).length} صنف منخفض · ` : ''}قيمة المخزون ${L.moneyCompact(L.stockValue(db.inventory))}</small></span></button>
     <button data-action="goto" data-view="more" data-sub="reports">${icon('chart')}<span>التقارير والربح الحقيقي<small>${can('reports') ? 'صافي ' + L.money(L.trueProfit(db).profit) : 'للمالك بس'}</small></span></button>
     <button data-action="switch-user">${icon('users')}<span>تبديل المستخدم<small>الحالي: ${esc(me().name)} — الدخول برقم سري PIN</small></span></button>
+    <button data-action="change-pin">${icon('lock')}<span>تغيير رقمي السري<small>للمستخدم الحالي — هيطلب الرقم الحالي الأول لو موجود</small></span></button>
   </div>
-  <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار (تجريبي)</h3>
-    <table><tr><th>الاسم</th><th>الدور</th><th>PIN التجريبي</th></tr>
+  <div class="card" style="margin-top:16px"><h3 style="margin:0 0 6px">المستخدمون والأدوار</h3>
+    <table><tr><th>الاسم</th><th>الدور</th><th>PIN</th></tr>
     ${db.users.map(u => `<tr><td>${esc(u.name)}</td><td>${{ owner: 'مالك — كل حاجة', tech: 'فني — شغل ومؤقّت ورمز قفل', cashier: 'كاشير — بيع واستلام' }[u.role]}</td><td class="num ltr" aria-label="مخفي">••••</td></tr>`).join('')}</table>
-    <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">الـPIN هنا قفل شاشة تجريبي على جهاز واحد، مش نظام صلاحيات حقيقي. أونلاين كل مستخدم هيبقى له حساب وكلمة سر على السيرفر.</p></div>
+    <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">مفيش PIN افتراضي: كل مستخدم بيختار رقمه أول مرة يبدّل أو يفتح رمز قفل، وبيتحفظ مشفّر (PBKDF2) على الجهاز ده بس — قفل شاشة محلي، مش نظام صلاحيات سيرفر.</p></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px">النسخة الاحتياطية</h3>
     <div class="btnrow"><button class="btn petrol" data-action="export">${icon('backup', 19)} تصدير نسخة</button>
     <label class="btn" style="position:relative">استيراد نسخة<input type="file" accept="application/json" data-import style="position:absolute;inset:0;opacity:0;cursor:pointer" aria-label="استيراد نسخة احتياطية"></label></div>
-    <p style="color:var(--muted);font-size:.85rem">البيانات عايشة على الجهاز ده (localStorage). صدّر نسخة كل فترة واحفظها برّه الجهاز. رمز قفل أي جهاز مش بيطلع في النسخة كنص صريح — بيطلع مشفّر ومش هيتفك غير على نفس الجهاز.</p>
+    <p style="color:var(--muted);font-size:.85rem">البيانات عايشة على الجهاز ده (localStorage). صدّر نسخة كل فترة واحفظها برّه الجهاز. رمز قفل أي جهاز مش بيطلع كنص صريح (مشفّر لنفس الجهاز بس)، وأرقام PIN للمستخدمين مش بتطلع في النسخة خالص — بعد الاستيراد كل مستخدم بيختار رقمه من جديد.</p>
     <button class="btn small danger" data-action="reset-demo">رجوع لبيانات تجريبية جديدة</button></div>
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">بيانات الورشة</h3>
-    <form class="form" style="gap:10px" onsubmit="return false">
+    <form class="form" style="gap:10px">
       <div class="field"><label for="shop-name">اسم الورشة (بيظهر في رسائل واتساب)</label><input id="shop-name" type="text" value="${esc(db.shop.name)}"></div>
       <button class="btn small petrol" data-action="save-shop">حفظ</button></form></div>
   <p class="notice info" style="margin-top:12px"><b>جاهز يبقى أونلاين:</b> كل البيانات في كائن واحد وكل تعديل بيعدي على نقطة حفظ واحدة، وكل تذكرة ليها توكن تتبع/موافقة. الخطوة الجاية عند الرفع: سيرفر + قاعدة بيانات + حسابات حقيقية + إشعارات — التفاصيل في ملف الشرح.</p>`;
@@ -509,8 +510,11 @@ function openPin(purpose, opts = {}) {
   renderPin();
 }
 function renderPin() {
-  const title = pinState.purpose === 'switch'
-    ? `رقم ${esc((db.users.find(u => u.id === pinState.userId) || {}).name || '')} السري`
+  const who = esc((db.users.find(u => u.id === pinState.userId) || me()).name || '');
+  const title = pinState.purpose === 'set' ? `اختار رقم سري جديد لـ${who} (4 أرقام)`
+    : pinState.purpose === 'confirm' ? 'اكتب الرقم الجديد مرة تانية للتأكيد'
+    : pinState.purpose === 'switch' ? `رقم ${who} السري`
+    : pinState.purpose === 'verify-change' ? 'اكتب رقمك السري الحالي الأول'
     : 'اكتب رقمك السري عشان يظهر رمز القفل';
   sheet = `<div class="sheet-wrap"><section class="sheet" role="dialog" aria-modal="true" aria-label="${title}">
     <div class="grab"></div><div class="sheet-head"><h2>${title}</h2>
@@ -520,27 +524,55 @@ function renderPin() {
     <div class="pindots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${pinState.entered.length > i ? 'on' : ''}"></i>`).join('')}</div>
     <div class="pinpad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 'مسح', 0, '⌫'].map(k =>
       `<button data-action="pin-key" data-k="${k}" aria-label="${k}">${k}</button>`).join('')}</div>
-    <p style="text-align:center;color:var(--muted);font-size:.86rem">أرقام تجريبية: المالك 1234 · الفني 2222 · الكاشير 3333</p>
+    <p style="text-align:center;color:var(--muted);font-size:.86rem">${pinState.purpose==='set'||pinState.purpose==='confirm'?'مفيش رقم افتراضي — الرقم اللي هتختاره هو اللي هيفتح بعد كده. احفظه كويس.':'الرقم السري بيتحفظ مشفّر على الجهاز ده بس.'}</p>
   </section></div>`;
   render(true);
 }
+async function doReveal(jobId) {
+  const j = jobById(jobId); sheet = null; pinState = null; openJobSheet(jobId); render();
+  try {
+    const plain = await decryptLock(j.lockCipher);
+    const out = document.querySelector('[data-lock-out]');
+    if (out) { out.innerHTML = `<p class="notice info" style="margin-top:10px">رمز القفل: <b class="ltr num" style="font-size:1.2rem">${esc(plain)}</b><br>هيختفي لوحده بعد 20 ثانية.</p>`;
+      setTimeout(() => { out.innerHTML = ''; }, 20000); }
+  } catch { toast('مش قادر أفك تشفير الرمز على الجهاز ده'); }
+}
 async function pinDone() {
   if (Date.now() < pinLockUntil) { pinState.entered=''; toast('محاولات كتير — استنى شوية وحاول تاني'); renderPin(); return; }
-  const { purpose, entered, userId, jobId } = pinState;
-  if (purpose === 'switch') {
-    const u = db.users.find(x => x.id === userId);
-    if (u && u.pin === entered) { pinFails=0; currentUserId = u.id; localStorage.setItem(USER_KEY, u.id); sheet = null; pinState = null; toast(`أهلاً ${u.name}`); render(); }
-    else { pinFails++; if (pinFails>=5){pinLockUntil=Date.now()+30000; pinFails=0;} pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); }
-  } else if (purpose === 'reveal') {
-    if (me().pin !== entered) { pinFails++; if (pinFails>=5){pinLockUntil=Date.now()+30000; pinFails=0;} pinState.entered = ''; toast('الرقم السري غلط'); renderPin(); return; }
-    const j = jobById(jobId); sheet = null; pinState = null; openJobSheet(jobId); render();
-    try {
-      const plain = await decryptLock(j.lockCipher);
-      const out = document.querySelector('[data-lock-out]');
-      if (out) { out.innerHTML = `<p class="notice info" style="margin-top:10px">رمز القفل: <b class="ltr num" style="font-size:1.2rem">${esc(plain)}</b><br>هيختفي لوحده بعد 20 ثانية.</p>`;
-        setTimeout(() => { out.innerHTML = ''; }, 20000); }
-    } catch { toast('مش قادر أفك تشفير الرمز على الجهاز ده'); }
+  const { purpose, entered, userId, jobId, pendingPin, after } = pinState;
+  const fail = () => { pinFails++; if (pinFails>=5){pinLockUntil=Date.now()+30000; pinFails=0;} pinState.entered=''; toast('الرقم السري غلط'); renderPin(); };
+  if (purpose === 'set') { pinState = { purpose:'confirm', entered:'', pendingPin: entered, userId, jobId, after }; renderPin(); return; }
+  if (purpose === 'confirm') {
+    if (entered !== pendingPin) { toast('الرقمان مش زي بعض — اختار الرقم من الأول');
+      pinState = { purpose:'set', entered:'', userId, jobId, after }; renderPin(); return; }
+    const u = db.users.find(x => x.id === userId) || me();
+    try { u.pinHash = await L.hashPin(entered); } catch { toast('المتصفح مش داعم التشفير هنا — جرّب من رابط https'); return; }
+    delete u.pin; delete u.pinMustSet; save(); pinFails = 0;
+    if (after === 'switch') { currentUserId = u.id; localStorage.setItem(USER_KEY, u.id);
+      sheet = null; pinState = null; toast(`اتحفظ الرقم الجديد — أهلاً ${u.name}`); render(); }
+    else if (after === 'reveal') { toast('اتحفظ الرقم الجديد'); await doReveal(jobId); }
+    else { sheet = null; pinState = null; toast('اتحفظ الرقم السري الجديد'); render(); }
+    return;
   }
+  const u = purpose === 'switch' ? db.users.find(x => x.id === userId) : me();
+  if (!u) { sheet = null; pinState = null; render(); return; }
+  const stored = u.pinHash || u.pin || '';
+  if (!stored) { // أول مرة: مفيش افتراضي — المستخدم يختار رقمه دلوقتي
+    pinState = { purpose:'set', entered:'', userId: u.id, jobId, after: purpose === 'verify-change' ? 'none' : purpose };
+    toast('لسه مفيش رقم سري — اختار واحد دلوقتي'); renderPin(); return;
+  }
+  let ok = false; try { ok = await L.verifyPin(entered, stored); } catch { ok = false; }
+  if (!ok) { fail(); return; }
+  pinFails = 0;
+  if (purpose === 'verify-change' || L.pinNeedsUpgrade(stored)) {
+    // الرقم القديم/التجريبي اشتغل مرة واحدة — لازم يتبدّل قبل ما نكمل
+    pinState = { purpose:'set', entered:'', userId: u.id, jobId, after: purpose === 'verify-change' ? 'none' : purpose };
+    toast(L.pinNeedsUpgrade(stored) ? 'رقمك الحالي قديم/تجريبي — اختار رقم جديد عشان تكمل' : 'اختار الرقم الجديد');
+    renderPin(); return;
+  }
+  if (purpose === 'switch') { currentUserId = u.id; localStorage.setItem(USER_KEY, u.id);
+    sheet = null; pinState = null; toast(`أهلاً ${u.name}`); render(); }
+  else if (purpose === 'reveal') await doReveal(jobId);
 }
 
 /* ---------------- Render ---------------- */
@@ -672,6 +704,7 @@ document.addEventListener('click', async e => {
       db.expenses.unshift({ id: L.uid('exp'), at: nowISO(), label, amount }); save(); render(); toast('اتسجل المصروف'); break; }
     case 'save-shop': db.shop.name = $('#shop-name').value.trim() || db.shop.name; save(); render(); toast('اتحفظ'); break;
     case 'switch-user': openPin('switch', { userId: currentUserId }); break;
+    case 'change-pin': openPin('verify-change', { userId: currentUserId }); break;
     case 'pin-user': pinState.userId = id; pinState.entered = ''; renderPin(); break;
     case 'pin-key': {
       const k = el.dataset.k;
@@ -689,6 +722,7 @@ document.addEventListener('click', async e => {
   }
 });
 
+document.addEventListener('submit', e => e.preventDefault());
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.hasAttribute('data-search')) { jobsQuery = el.value; jobsLimit = 50;
