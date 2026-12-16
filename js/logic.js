@@ -37,6 +37,23 @@ export function trackingCode(seed = Math.random) {
   for (let i = 0; i < 6; i++) s += abc[Math.floor(seed() * abc.length)];
   return 'SH-' + s;
 }
+// كود فريد فعلًا: التصادم ممكن نظريًا، فنتأكد ضد الأكواد الموجودة قبل الاستخدام
+export function uniqueTrackingCode(existing = [], seed = Math.random) {
+  const taken = new Set(existing);
+  for (let i = 0; i < 100; i++) { const c = trackingCode(seed); if (!taken.has(c)) return c; }
+  throw new Error('مش قادر أولّد كود تتبع فريد');
+}
+// إضافة تذكرة مرة واحدة بس: نفس requestId (دوسة مزدوجة/إعادة محاولة) أو نفس الكود = مش تذكرة جديدة
+export function addJobOnce(jobs, job) {
+  const dup = jobs.find(j => (job.requestId && j.requestId === job.requestId) || j.code === job.code);
+  if (dup) return { added: false, job: dup };
+  jobs.unshift(job);
+  return { added: true, job };
+}
+// مطالبة ضمان مفتوحة لنفس التذكرة الأصلية؟ (دوسة مزدوجة ما تفتحش مطالبتين)
+export const findOpenWarrantyClaim = (jobs, jobId) =>
+  jobs.find(j => j.warrantyOf === jobId && !['delivered', 'cancelled'].includes(j.status)) || null;
+
 // توكن موافقة/تتبع: عشوائي طويل، في النسخة الأونلاين يتحقق منه السيرفر وينتهي بوقت
 export function makeToken(bytes = 18) {
   const a = new Uint8Array(bytes);
@@ -67,9 +84,10 @@ export function forgottenTier(job, now = new Date()) {
   return null;
 }
 
+const lineQty = q => q === undefined || q === null ? 1 : Math.max(0, Number(q) || 0);
 export function jobTotals(job) {
-  const parts = (job.parts || []).reduce((s, p) => s + (Number(p.price) || 0) * (Number(p.qty) || 1), 0);
-  const partsCost = (job.parts || []).reduce((s, p) => s + (Number(p.cost) || 0) * (Number(p.qty) || 1), 0);
+  const parts = (job.parts || []).reduce((s, p) => s + Math.max(0, Number(p.price) || 0) * lineQty(p.qty), 0);
+  const partsCost = (job.parts || []).reduce((s, p) => s + Math.max(0, Number(p.cost) || 0) * lineQty(p.qty), 0);
   const labor = Number(job.labor) || 0;
   const discount = Number(job.discount) || 0;
   const total = Math.max(0, parts + labor - discount);
@@ -87,8 +105,8 @@ export function trueProfit({ jobs = [], sales = [], expenses = [] } = {}) {
   }
   let posRevenue = 0, posCost = 0;
   for (const s of sales) for (const it of (s.items || [])) {
-    posRevenue += (Number(it.price) || 0) * (Number(it.qty) || 1);
-    posCost += (Number(it.cost) || 0) * (Number(it.qty) || 1);
+    posRevenue += Math.max(0, Number(it.price) || 0) * lineQty(it.qty);
+    posCost += Math.max(0, Number(it.cost) || 0) * lineQty(it.qty);
   }
   const exp = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
   const revenue = repairRevenue + posRevenue;
@@ -103,6 +121,51 @@ export function warrantyState(job, now = new Date()) {
   return { end: end.toISOString(), daysLeft: left, active: left >= 0 };
 }
 
+// خصم مخزون ذرّي: بيجمّع السطور المكررة لنفس الصنف الأول، ولو أي صنف ناقص ما بيخصمش حاجة خالص
+// (سطرين 3+3 على مخزون 5 كانوا هيعدّوا فحص كل سطر لوحده ويوصّلوا الكمية لـ-1)
+export function deductStock(inventory, lines = []) {
+  const want = new Map();
+  for (const l of lines) {
+    const qty = Number(l.qty);
+    if (!l.itemId || !Number.isFinite(qty) || qty <= 0) return { ok: false, short: [l.itemId || null] };
+    want.set(l.itemId, (want.get(l.itemId) || 0) + qty);
+  }
+  const short = [];
+  for (const [itemId, qty] of want) {
+    const item = inventory.find(i => i.id === itemId);
+    if (!item || Number(item.qty) < qty) short.push(itemId);
+  }
+  if (short.length) return { ok: false, short };
+  for (const [itemId, qty] of want) inventory.find(i => i.id === itemId).qty -= qty;
+  return { ok: true, short: [] };
+}
+// إرجاع قطع تذكرة للمخزون (حذف تذكرة لسه ما اتسلّمتش) — القطعة المخصومة ما تضيعش من الحسابات
+export function restoreJobParts(inventory, job) {
+  let restored = 0;
+  for (const p of job.parts || []) {
+    const item = inventory.find(i => i.id === p.itemId);
+    if (item) { item.qty += lineQty(p.qty); restored += lineQty(p.qty); }
+  }
+  return restored;
+}
+// التسليم وحدة واحدة: حالة + deliveredAt + مسح رمز القفل + إيقاف المؤقّت، والرصيد المتبقي
+// بيفضل مسجل زي ما هو (مش بيتصفّر بالغلط). إعادة التسليم no-op عشان ما تمدّش الضمان.
+export function deliverJob(job, now = new Date()) {
+  if (job.status === 'delivered') return { delivered: false, remaining: jobTotals(job).remaining };
+  job.status = 'delivered';
+  job.deliveredAt = now.toISOString();
+  if (job.timerStartedAt) { job.timerSec = (job.timerSec || 0) + Math.max(0, Math.floor((now.getTime() - job.timerStartedAt) / 1000)); job.timerStartedAt = null; }
+  job.history = job.history || [];
+  if (job.lockCipher) { job.lockCipher = null; job.history.push({ at: now.toISOString(), text: 'اتمسح رمز قفل الجهاز نهائيًا عند التسليم' }); }
+  return { delivered: true, remaining: jobTotals(job).remaining };
+}
+// النسخة الاحتياطية ما تطلعش ببيانات دخول: PIN المستخدمين بيتمسح من التصدير
+export function stripCredentials(db) {
+  const copy = structuredClone(db);
+  for (const u of copy.users || []) delete u.pin;
+  return copy;
+}
+
 export const isLowStock = item => Number(item.qty) <= Number(item.minQty ?? 2);
 export function stockValue(items = []) {
   return items.reduce((s, i) => s + (Number(i.cost) || 0) * (Number(i.qty) || 0), 0);
@@ -113,7 +176,32 @@ export function validateBackup(obj) {
   // 'mafakk' = اسم النسخة الأولى قبل إعادة التسمية — قبولها يحافظ على النسخ القديمة
   if (obj.app !== 'salihha' && obj.app !== 'mafakk') return { ok: false, error: 'دي مش نسخة «صَلِّحها»' };
   const d = obj.data;
-  if (!d || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return { ok: false, error: 'النسخة ناقصة بيانات أساسية' };
+  if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return { ok: false, error: 'النسخة ناقصة بيانات أساسية' };
+  // تحقق عميق: نسخة فيها null أو أكواد مكررة أو كميات سالبة كانت هتعدّي وتكسّر العرض/الحسابات بعد الاستيراد
+  const bad = error => ({ ok: false, error });
+  const nonNegNum = v => v === undefined || (Number.isFinite(Number(v)) && Number(v) >= 0);
+  const ids = new Set(), codes = new Set();
+  for (const j of d.jobs) {
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return bad('فيه تذكرة تالفة في النسخة');
+    if (typeof j.id !== 'string' || !j.id || ids.has(j.id)) return bad('فيه تذاكر بمعرّفات مكررة أو ناقصة');
+    ids.add(j.id);
+    if (typeof j.code !== 'string' || !j.code || codes.has(j.code)) return bad('فيه أكواد تتبع مكررة أو ناقصة');
+    codes.add(j.code);
+    if (j.status !== undefined && !STATUSES.some(s => s.id === j.status)) return bad('فيه حالة تذكرة غير معروفة');
+    if (![j.labor, j.discount, j.paid].every(nonNegNum)) return bad('فيه مبالغ سالبة أو تالفة');
+    if (j.parts !== undefined && (!Array.isArray(j.parts) || j.parts.some(p => !p || typeof p !== 'object' || ![p.price, p.cost, p.qty].every(nonNegNum))))
+      return bad('فيه قطع تالفة في تذكرة');
+    if (j.history !== undefined && !Array.isArray(j.history)) return bad('سجل تذكرة تالف');
+  }
+  const invIds = new Set();
+  for (const i of d.inventory) {
+    if (!i || typeof i !== 'object' || Array.isArray(i)) return bad('فيه صنف مخزون تالف في النسخة');
+    if (typeof i.id !== 'string' || !i.id || invIds.has(i.id)) return bad('فيه أصناف بمعرّفات مكررة أو ناقصة');
+    invIds.add(i.id);
+    if (![i.qty, i.cost, i.price, i.minQty].every(nonNegNum)) return bad('فيه كميات أو أسعار سالبة في المخزون');
+  }
+  for (const k of ['sales', 'expenses', 'users'])
+    if (d[k] !== undefined && !Array.isArray(d[k])) return bad('جزء من النسخة تالف: ' + k);
   return { ok: true, jobs: d.jobs.length, items: d.inventory.length };
 }
 

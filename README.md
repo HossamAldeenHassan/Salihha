@@ -15,7 +15,7 @@
 
 - **أونلاين (GitHub Pages):** بعد تفعيل Pages من `Settings ← Pages ← Deploy from a branch ← main ← /(root)` هيبقى الرابط: https://hossamaldeenhassan.github.io/Salihha/
 - **محليًا:** `python3 -m http.server 8000` ثم افتح `http://localhost:8000`
-- **اختبارات:** `npm test` (12 اختبار منطق)
+- **اختبارات:** `npm test` (24 اختبار: منطق + أسوأ يوم في `tests/worst-day.test.mjs`، والتصميم في [`SPEC.md`](SPEC.md))
 
 ## حدود النسخة دي
 

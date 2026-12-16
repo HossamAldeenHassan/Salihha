@@ -1,3 +1,11 @@
-{ "name": "salihha-repair-shop", "version": "1.0.0", "private": true, "type": "module",
+{
+  "name": "salihha-repair-shop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
   "description": "صَلِّحها — إدارة ورشة صيانة موبايل (PWA عربي RTL، أوفلاين)",
-  "scripts": { "test": "node --test tests/logic.test.mjs", "serve": "python3 -m http.server 8000" } }
+  "scripts": {
+    "test": "node --test tests/logic.test.mjs tests/worst-day.test.mjs",
+    "serve": "python3 -m http.server 8000"
+  }
+}

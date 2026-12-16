@@ -16,7 +16,8 @@ export function seed() {
     ['سكرينة زجاج 9H', 'إكسسوار', 30, 90, 48, 10], ['شاحن سريع 25W', 'إكسسوار', 160, 320, 9, 4],
     ['كابل Type-C مضفّر', 'إكسسوار', 55, 130, 3, 6], ['سماعة بلوتوث', 'إكسسوار', 280, 520, 5, 2],
   ].map(([name, cat, cost, price, qty, minQty], i) => ({ id: 'inv' + i, name, cat, cost, price, qty, minQty }));
-  const mk = (o) => ({ id: L.uid('job'), code: L.trackingCode(), token: L.makeToken(), checklist: {}, photos: [], signature: null, lockCipher: null, parts: [], labor: 0, discount: 0, paid: 0, quoteState: 'none', warrantyDays: 30, timerSec: 0, timerStartedAt: null, history: [], priority: 'normal', ...o });
+  const usedCodes = [];
+  const mk = (o) => ({ id: L.uid('job'), code: (() => { const c = L.uniqueTrackingCode(usedCodes); usedCodes.push(c); return c; })(), token: L.makeToken(), checklist: {}, photos: [], signature: null, lockCipher: null, parts: [], labor: 0, discount: 0, paid: 0, quoteState: 'none', warrantyDays: 30, timerSec: 0, timerStartedAt: null, history: [], priority: 'normal', ...o });
   const jobs = [
     mk({ customerName: 'أحمد سمير', phone: '01012345678', brand: 'iPhone', model: '11', issue: 'الشاشة مكسورة واللمس بيعلّق', status: 'repairing', techId: 'u_tech', createdAt: daysAgo(1), labor: 300, paid: 500, parts: [{ itemId: 'inv0', name: 'شاشة iPhone 11 أصلية', cost: 1450, price: 2100, qty: 1 }], quoteState: 'approved', timerSec: 1320 }),
     mk({ customerName: 'منى خالد', phone: '01123456789', brand: 'Samsung', model: 'A52', issue: 'الجهاز بيفصل لوحده', status: 'diagnosing', techId: 'u_tech', createdAt: daysAgo(0), priority: 'urgent' }),

@@ -156,14 +156,11 @@ function vJobs() {
 }
 
 function setStatus(j, status, note) {
+  if (status === 'delivered' && j.status === 'delivered') return; // إعادة تسليم ما تمدّش الضمان ولا تكرر السجل
   const from = L.statusOf(j.status).label;
-  j.status = status;
+  if (status === 'delivered') L.deliverJob(j); // حالة+تاريخ+مسح رمز القفل+مؤقّت في تعديل واحد قبل save واحدة
+  else j.status = status;
   if (status === 'ready') j.readyAt = nowISO();
-  if (status === 'delivered') {
-    j.deliveredAt = nowISO();
-    if (j.lockCipher) { j.lockCipher = null; j.history.push({ at: nowISO(), text: 'اتمسح رمز قفل الجهاز نهائيًا عند التسليم' }); }
-    stopTimer(j);
-  }
   j.history.push({ at: nowISO(), text: note || `الحالة: ${from} ← ${L.statusOf(status).label}` });
   save();
 }
@@ -180,7 +177,7 @@ const liveTimer = j => j.timerSec + (j.timerStartedAt ? Math.floor((Date.now() -
 
 /* ---------------- Intake (استلام في دقيقتين) ---------------- */
 function newDraft() {
-  return { customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
+  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
 }
 function vIntake() {
   if (!draft) draft = newDraft();
@@ -232,7 +229,7 @@ async function submitIntake() {
   try {
   const d = draft;
   const job = {
-    id: L.uid('job'), code: L.trackingCode(), token: L.makeToken(),
+    id: L.uid('job'), requestId: d.requestId, code: L.uniqueTrackingCode(db.jobs.map(j => j.code)), token: L.makeToken(),
     customerName: d.customerName.trim(), phone: d.phone.trim(), brand: d.brand.trim() || 'جهاز', model: d.model.trim(),
     imei: d.imei.trim(), issue: d.issue.trim(), accessories: d.accessories, conditionNotes: d.conditionNotes,
     checklist: { ...d.checklist }, photos: d.photos.filter(Boolean), signature: d.signature,
@@ -241,9 +238,10 @@ async function submitIntake() {
     timerSec: 0, timerStartedAt: null, createdAt: nowISO(),
     history: [{ at: nowISO(), text: `تم استلام الجهاز بواسطة ${me().name}` }],
   };
-  db.jobs.unshift(job); save(); draft = null; intakeStep = 1; view = 'jobs';
-  openJobSheet(job.id, true); render();
-  toast(`اتعملت تذكرة ${job.code}`);
+  const { added, job: saved } = L.addJobOnce(db.jobs, job); // نفس المسودة مرتين = تذكرة واحدة
+  save(); draft = null; intakeStep = 1; view = 'jobs';
+  openJobSheet(saved.id, added); render();
+  toast(added ? `اتعملت تذكرة ${saved.code}` : `التذكرة دي موجودة أصلًا: ${saved.code}`);
   } finally { submitting = false; }
 }
 
@@ -602,8 +600,8 @@ document.addEventListener('click', async e => {
     case 'timer-stop': stopTimer(job); job.history.push({ at: nowISO(), text: `وقف الشغل — إجمالي ${L.fmtDuration(job.timerSec)}` }); save(); openJobSheet(id); render(); break;
     case 'add-part': {
       const item = db.inventory.find(i => i.id === $('#part-sel').value);
-      if (!item || item.qty <= 0) { toast('اختار قطعة متاحة'); break; }
-      item.qty--; const line = job.parts.find(p => p.itemId === item.id); if (line) line.qty++; else job.parts.push({ itemId: item.id, name: item.name, cost: item.cost, price: item.price, qty: 1 });
+      if (!item || !L.deductStock(db.inventory, [{ itemId: item.id, qty: 1 }]).ok) { toast('اختار قطعة متاحة'); break; }
+      const line = job.parts.find(p => p.itemId === item.id); if (line) line.qty++; else job.parts.push({ itemId: item.id, name: item.name, cost: item.cost, price: item.price, qty: 1 });
       job.history.push({ at: nowISO(), text: `اتضافت قطعة: ${item.name}` }); save(); openJobSheet(id); render(); break; }
     case 'remove-part': {
       const [p] = job.parts.splice(Number(el.dataset.i), 1); if (!p) break;
@@ -630,12 +628,14 @@ document.addEventListener('click', async e => {
     case 'reveal-lock': openPin('reveal', { jobId: id }); break;
     case 'wipe-lock': if (confirm('مسح رمز قفل الجهاز نهائيًا؟')) { job.lockCipher = null; job.history.push({ at: nowISO(), text: 'اتمسح رمز القفل يدويًا' }); save(); openJobSheet(id); render(); } break;
     case 'warranty-claim': {
-      const claim = { ...structuredClone(job), id: L.uid('job'), code: L.trackingCode(), token: L.makeToken(), status: 'received',
+      const open = L.findOpenWarrantyClaim(db.jobs, job.id);
+      if (open) { openJobSheet(open.id); render(); toast('فيه مطالبة ضمان مفتوحة أصلًا: ' + open.code); break; }
+      const claim = { ...structuredClone(job), id: L.uid('job'), warrantyOf: job.id, code: L.uniqueTrackingCode(db.jobs.map(j => j.code)), token: L.makeToken(), status: 'received',
         issue: `مطالبة ضمان على: ${job.issue}`, parts: [], labor: 0, paid: 0, discount: 0, quoteState: 'approved',
-        lockCipher: null, signature: null, photos: [], timerSec: 0, timerStartedAt: null, createdAt: nowISO(), readyAt: null, deliveredAt: null,
+        lockCipher: null, signature: null, photos: [], timerSec: 0, timerStartedAt: null, createdAt: nowISO(), readyAt: null, deliveredAt: null, requestId: L.uid('req'),
         history: [{ at: nowISO(), text: `مطالبة ضمان مرتبطة بالتذكرة ${job.code}` }] };
       db.jobs.unshift(claim); save(); openJobSheet(claim.id); render(); toast('اتفتحت مطالبة ضمان ' + claim.code); break; }
-    case 'delete-job': if (confirm(`حذف تذكرة ${job.code} نهائيًا؟`)) { db.jobs = db.jobs.filter(j => j.id !== id); save(); sheet = null; render(); } break;
+    case 'delete-job': if (confirm(`حذف تذكرة ${job.code} نهائيًا؟`)) { if (job.status !== 'delivered') L.restoreJobParts(db.inventory, job); db.jobs = db.jobs.filter(j => j.id !== id); save(); sheet = null; render(); } break;
     case 'intake-next':
       if (intakeStep === 1) {
         if (!draft.customerName.trim() || !draft.model.trim() || !draft.issue.trim()) { toast('كمّل اسم العميل والموديل والعطل'); break; }
@@ -654,11 +654,10 @@ document.addEventListener('click', async e => {
     case 'cart-remove': cart.splice(Number(el.dataset.i), 1); render(); break;
     case 'checkout': {
       if (!cart.length) break;
-      const short = cart.some(c => { const item = db.inventory.find(i => i.id === c.itemId); return !item || c.qty > item.qty; });
-      if (short) { // المخزون اتغيّر والسلة مفتوحة — ظبط الكميات بدل ما تروح بالسالب
+      // خصم ذرّي مجمّع: لو أي صنف ناقص ما بيخصمش حاجة، والسلة تتظبط للمراجعة بدل ما المخزون يروح بالسالب
+      if (!L.deductStock(db.inventory, cart).ok) {
         cart = cart.map(c => ({ ...c, qty: Math.min(c.qty, (db.inventory.find(i => i.id === c.itemId) || {}).qty || 0) })).filter(c => c.qty > 0);
         render(); toast('كمية في السلة كانت أكبر من المتاح — اتظبطت، راجعها وكمّل'); break; }
-      cart.forEach(c => { const item = db.inventory.find(i => i.id === c.itemId); if (item) item.qty -= c.qty; });
       db.sales.unshift({ id: L.uid('sale'), at: nowISO(), items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0) });
       cart = []; save(); render(); toast('اتسجل البيع واتخصم من المخزون'); break; }
     case 'qty': { const item = db.inventory.find(i => i.id === id); if (!item) break; item.qty = Math.max(0, item.qty + Number(el.dataset.d)); save(); render(); break; }
@@ -682,7 +681,7 @@ document.addEventListener('click', async e => {
       if (pinState.entered.length === 4) await pinDone(); else renderPin();
       break; }
     case 'export': {
-      const blob = new Blob([JSON.stringify({ app: 'salihha', version: 1, exportedAt: nowISO(), data: db }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ app: 'salihha', version: 1, exportedAt: nowISO(), data: L.stripCredentials(db) }, null, 2)], { type: 'application/json' });
       const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob);
       aEl.download = `salihha-backup-${new Date().toISOString().slice(0, 10)}.json`; aEl.click();
       URL.revokeObjectURL(aEl.href); toast('نزلت النسخة الاحتياطية'); break; }
@@ -717,7 +716,7 @@ document.addEventListener('change', e => {
         const obj = JSON.parse(txt), v = L.validateBackup(obj);
         if (!v.ok) { toast(v.error); return; }
         if (!confirm(`استيراد نسخة فيها ${v.jobs} تذكرة و${v.items} صنف؟ البيانات الحالية هتتستبدل.`)) return;
-        db = normalizeDb(obj.data); save(); render(); toast('اتستوردت النسخة بنجاح');
+        db = normalizeDb({ ...obj.data, users: db.users }); save(); render(); toast('اتستوردت النسخة بنجاح'); // بيانات الدخول ما بتستوردش من ملف
       } catch { toast('الملف مش JSON صالح'); }
     });
   }
