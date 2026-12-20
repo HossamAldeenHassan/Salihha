@@ -19,6 +19,7 @@ export function seed() {
   const usedCodes = [];
   const allOk = { 0: true, 1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true, 10: true, 11: true };
   const screenBroken = { ...allOk, 0: false, 1: false };
+  const allPostOk = Object.fromEntries(Object.keys(allOk).map(k => [k, 'ok']));
   const mk = (o) => {
     const code = L.uniqueTrackingCode(usedCodes);
     usedCodes.push(code);
@@ -39,6 +40,7 @@ export function seed() {
       status: 'repairing', techId: 'u_tech', createdAt: daysAgo(1),
       labor: 300, paid: 500, payMethod: 'instapay',
       parts: [{ itemId: 'inv0', name: 'شاشة iPhone 11 أصلية', cost: 1450, price: 2100, qty: 1 }],
+      diagnosis: { note: 'الشاشة مكسورة واللمس تالف — تغيير شاشة أصلية', by: 'كريم — فني', at: daysAgo(1) },
       quoteState: 'approved', timerSec: 1320,
       internalNotes: 'العميل مستعجل؛ تم حجز شاشة فرز أول من المخزن واختبار True Tone',
       customerNotes: 'جهازك في مرحلة تركيب الشاشة النهائية وفحص الألوان.',
@@ -62,6 +64,7 @@ export function seed() {
       checklist: { ...allOk, 5: false, 9: false },
       status: 'waiting_approval', techId: 'u_owner', createdAt: daysAgo(2),
       labor: 150, parts: [{ itemId: 'inv3', name: 'بطارية Xiaomi Note 11', cost: 340, price: 550, qty: 1 }],
+      diagnosis: { note: 'البطارية منتفخة والسوكيت سليم — تغيير بطارية', by: 'حسام (المالك)', at: daysAgo(1) },
       quoteState: 'pending',
       internalNotes: 'في انتظار رد العميل على الواتساب لطلب البطارية من المورد',
       customerNotes: 'تم تجهيز عرض السعر: بطارية جديدة + مصنعية، بانتظار موافقتك.',
@@ -70,10 +73,11 @@ export function seed() {
     mk({
       customerName: 'هبة محمود', phone: '01000000000', brand: 'iPhone', model: '12',
       issue: 'تغيير بطارية (صحة البطارية 71%)', checklist: { ...allOk, 9: false },
-      postChecklist: { 0: 'ok', 1: 'ok', 4: 'ok', 5: 'ok', 9: 'ok' },
+      postChecklist: { ...allPostOk },
       status: 'ready', techId: 'u_tech', createdAt: daysAgo(11), readyAt: daysAgo(8),
       labor: 250, paid: 200, payMethod: 'wallet',
       parts: [{ itemId: 'inv2', name: 'بطارية iPhone 12', cost: 620, price: 950, qty: 1 }],
+      diagnosis: { note: 'صحة البطارية 71% — تغيير بطارية ونقل بياناتها', by: 'كريم — فني', at: daysAgo(10) },
       quoteState: 'approved', timerSec: 2100,
       internalNotes: 'تم لحام الفلاتة ونقل البيانات؛ الجهاز جاهز على الرف رقم 3',
       customerNotes: 'جهازك جاهز للاستلام في أي وقت، ومختبر بعد الإصلاح.',
@@ -85,9 +89,10 @@ export function seed() {
     mk({
       customerName: 'يوسف ناصر', phone: '01000000000', brand: 'Realme', model: 'C55',
       issue: 'سوكيت الشحن بايظ وبيفصل مع الكابل', checklist: { ...allOk, 5: false },
-      postChecklist: { 5: 'ok', 4: 'ok' },
+      postChecklist: { ...allPostOk },
       status: 'ready', techId: 'u_owner', createdAt: daysAgo(20), readyAt: daysAgo(16),
       labor: 200, parts: [{ itemId: 'inv4', name: 'سوكيت شحن Type-C', cost: 85, price: 200, qty: 1 }],
+      diagnosis: { note: 'سوكيت الشحن متآكل — تغيير فلاتة وسوكيت', by: 'حسام (المالك)', at: daysAgo(19) },
       quoteState: 'approved', timerSec: 960,
       customerNotes: 'تم تغيير فلاتة وسوكيت الشحن الأصلي — بانتظار حضورك للاستلام.',
       history: [{ at: daysAgo(20), text: 'تم الاستلام' }, { at: daysAgo(16), text: 'جاهز للاستلام' }],
@@ -95,9 +100,9 @@ export function seed() {
     mk({
       customerName: 'كريم عادل', phone: '01000000000', brand: 'Oppo', model: 'A78',
       issue: 'السماعة الخارجية صوتها واطي', checklist: { ...allOk, 4: false },
-      postChecklist: { 4: 'ok', 8: 'ok' },
+      postChecklist: { ...allPostOk },
       status: 'ready', techId: 'u_tech', createdAt: daysAgo(40), readyAt: daysAgo(33),
-      labor: 180, paid: 180, payMethod: 'cash', quoteState: 'approved', timerSec: 780,
+      labor: 180, paid: 180, payMethod: 'cash', diagnosis: { note: 'السماعة مسدودة وشبكتها تالفة — تنظيف وتغيير شبكة', by: 'كريم — فني', at: daysAgo(39) }, quoteState: 'approved', timerSec: 780,
       internalNotes: 'تم تذكير العميل مرتين — جهاز منسي أكتر من 30 يوم في الدرج الخاص',
       customerNotes: 'تم تنظيف وتركيب السماعة والصوت ممتاز — برجاء الاستلام.',
       history: [{ at: daysAgo(40), text: 'تم الاستلام' }, { at: daysAgo(33), text: 'جاهز للاستلام (منسي)' }],
@@ -105,10 +110,11 @@ export function seed() {
     mk({
       customerName: 'نورهان سامي', phone: '01000000000', brand: 'iPhone', model: '11',
       issue: 'تغيير شاشة كاملة أصلية', checklist: screenBroken,
-      postChecklist: { 0: 'ok', 1: 'ok', 2: 'ok', 3: 'ok', 4: 'ok', 5: 'ok', 6: 'ok', 7: 'ok', 8: 'ok' },
+      postChecklist: { ...allPostOk },
       status: 'delivered', techId: 'u_tech', createdAt: daysAgo(6), readyAt: daysAgo(4), deliveredAt: daysAgo(3),
       labor: 300, paid: 2400, payMethod: 'instapay',
       parts: [{ itemId: 'inv0', name: 'شاشة iPhone 11 أصلية', cost: 1450, price: 2100, qty: 1 }],
+      diagnosis: { note: 'شاشة مكسورة ولمس تالف — تغيير شاشة كاملة', by: 'كريم — فني', at: daysAgo(5) },
       quoteState: 'approved', warrantyDays: 90, timerSec: 1800,
       internalNotes: 'تأكدنا من مسح رمز القفل تلقائيًا عند التسليم',
       customerNotes: 'معاك ضمان 90 يوم على الشاشة بشرط عدم الكسر أو السوائل.',
@@ -122,10 +128,11 @@ export function seed() {
     mk({
       customerName: 'محمود رضا', phone: '01000000000', brand: 'Samsung', model: 'A32',
       issue: 'مش بيشحن نهائيًا', checklist: { ...allOk, 5: false },
-      postChecklist: { 5: 'ok', 7: 'ok' },
+      postChecklist: { ...allPostOk },
       status: 'delivered', techId: 'u_owner', createdAt: daysAgo(3), readyAt: daysAgo(2), deliveredAt: daysAgo(1),
       labor: 200, paid: 400, payMethod: 'cash',
       parts: [{ itemId: 'inv4', name: 'سوكيت شحن Type-C', cost: 85, price: 200, qty: 1 }],
+      diagnosis: { note: 'سوكيت الشحن فاصل — تغيير سوكيت واختبار شحن سريع', by: 'حسام (المالك)', at: daysAgo(2) },
       quoteState: 'approved', timerSec: 900,
       customerNotes: 'تم تغيير السوكيت واختبار الشحن السريع — ضمان 30 يوم.',
       rating: { stars: 5, comment: 'شغل نضيف ومحترم وسعر واضح من الأول', at: daysAgo(1) },
@@ -135,7 +142,7 @@ export function seed() {
       customerName: 'دينا وليد', phone: '01000000000', brand: 'Honor', model: 'X8',
       issue: 'كاميرا خلفية مهزوزة وبتفصل الفوكس', checklist: { ...allOk, 3: false },
       status: 'waiting_parts', techId: 'u_tech', createdAt: daysAgo(4),
-      labor: 250, quoteState: 'approved',
+      labor: 250, diagnosis: { note: 'موديول الكاميرا الخلفية تالف — تغيير كاميرا أصلية', by: 'كريم — فني', at: daysAgo(3) }, quoteState: 'approved',
       internalNotes: 'تم طلب موديول كاميرا خلفية X8 من العطار — الوصول بكرة',
       customerNotes: 'وافقتِ على السعر وجارٍ استلام الكاميرا الأصلية للتركيب.',
       history: [{ at: daysAgo(4), text: 'تم الاستلام' }, { at: daysAgo(3), text: 'في انتظار وصول قطعة الغيار' }],
@@ -163,8 +170,12 @@ export function seed() {
     { id: L.uid('exp'), at: daysAgo(5), label: 'مواصلات جلب قطع', amount: 120 },
   ];
 
+  jobs.forEach(j => L.ensurePaymentLedger(j)); // المدفوع التجريبي يبقى دفتر دفعات من أول لحظة
   return {
-    shop: { name: 'ورشة صَلِّحها', phone: '01000000000', hours: '11 صباحًا – 11 مساءً' },
+    shop: { name: 'ورشة صَلِّحها', phone: '01000000000', hours: '11 صباحًا – 11 مساءً', startingFrom: '' },
     users, inventory: inv, jobs, sales, expenses,
+    intakeRequests: [{ id: L.uid('req'), requestId: L.uid('req'), customerName: 'سارة محمود', phone: '01000000000',
+      brand: 'Samsung', model: 'A14', issue: 'الشاشة بتومض بعد وقعة خفيفة', preferredTime: 'بكرة بعد العصر',
+      status: 'new', createdAt: daysAgo(0) }],
   };
 }

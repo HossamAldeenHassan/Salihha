@@ -29,6 +29,145 @@ export const PAYMENT_METHODS = [
 export const payMethodLabel = id => (PAYMENT_METHODS.find(m => m.id === id) || PAYMENT_METHODS[0]).label;
 export const POST_CHECK_STATES = ['untested', 'ok', 'issue'];
 
+/* ---------- بوابات الحالة: تشخيص قبل موافقة السعر، وفحص جودة أخير قبل «جاهز» ----------
+   البوابة بتتطبق على الانتقال نفسه (لوحة/سحب/أزرار/رابط العميل) مش على زرار واحد،
+   فمفيش طريق جانبي يوصل لـ«مستني موافقة» من غير تشخيص مسجل، ولا لـ«جاهز/اتسلّم»
+   وفحص الجودة ناقص أو فيه بند «به عطل». التذاكر القديمة اللي أصلًا في المرحلة
+   بتفضل زي ما هي (البوابة على الانتقال الجديد بس) ومش بنخترع لها فحص ما حصلش. */
+export const diagnosisNote = job => String(job?.diagnosis?.note || job?.diagnosisNote || '').trim();
+export const hasDiagnosis = job => diagnosisNote(job).length >= 3;
+export function recordDiagnosis(job, note, by = '', now = new Date()) {
+  const text = String(note || '').trim().slice(0, 1000);
+  if (text.length < 3) return { ok: false, error: 'اكتب نتيجة التشخيص الأول (العطل وسببه) قبل أي عرض سعر' };
+  job.diagnosis = { note: text, by: String(by || '').slice(0, 80), at: now.toISOString() };
+  job.history = job.history || [];
+  job.history.push({ at: now.toISOString(), text: `اتسجل التشخيص: ${text}` });
+  return { ok: true, diagnosis: job.diagnosis };
+}
+export function qualityGate(job) {
+  const post = job?.postChecklist || {};
+  const ok = CHECKLIST.filter((_, i) => post[i] === 'ok').length;
+  const issue = CHECKLIST.filter((_, i) => post[i] === 'issue');
+  const untested = CHECKLIST.filter((_, i) => post[i] !== 'ok' && post[i] !== 'issue');
+  return { okCount: ok, total: CHECKLIST.length, issue, untested,
+    complete: ok === CHECKLIST.length,
+    error: issue.length ? `لسه فيه عطل في فحص الجودة: ${issue.join('، ')} — صلّحه وعلّمه «سليم» قبل «جاهز»`
+      : untested.length ? `فحص الجودة الأخير ناقص (${ok}/${CHECKLIST.length} سليم) — كمّل البنود اللي لسه «لم يُفحص» قبل «جاهز»` : '' };
+}
+// هل الانتقال للحالة دي مسموح؟ بيرجع سبب الرفض بالعربي عشان يظهر للمستخدم زي ما هو
+export function statusGate(job, next) {
+  if (!job || job.status === next) return { ok: true };
+  if (next === 'waiting_approval' && !hasDiagnosis(job))
+    return { ok: false, gate: 'diagnosis', error: 'مفيش موافقة على سعر قبل التشخيص — سجّل نتيجة الفحص في التذكرة الأول' };
+  if ((next === 'ready' || next === 'delivered') && job.status !== 'ready' && job.status !== 'delivered') {
+    const q = qualityGate(job);
+    if (!q.complete) return { ok: false, gate: 'quality', error: q.error, quality: q };
+  }
+  return { ok: true };
+}
+export const canSendQuote = job => hasDiagnosis(job)
+  ? { ok: true } : { ok: false, gate: 'diagnosis', error: 'مفيش عرض سعر قبل التشخيص — سجّل نتيجة الفحص في التذكرة الأول' };
+export const canDecideQuote = job => (job?.quoteState !== 'pending')
+  ? { ok: false, error: 'مفيش عرض سعر مستني رد دلوقتي' }
+  : hasDiagnosis(job) ? { ok: true }
+  : { ok: false, gate: 'diagnosis', error: 'الموافقة واقفة لحد ما الورشة تسجل التشخيص — كلّم الورشة' };
+
+/* ---------- دفتر دفعات بمنع تكرار (idempotency) ----------
+   كل دفعة ليها requestId ثابت من لحظة فتح نموذج الدفع: الدوسة المزدوجة أو إعادة
+   المحاولة بنفس المعرّف بترجع «مسجلة أصلًا» من غير ما تزود المدفوع مليم.
+   المدفوع الكلي (paid) بيتحسب من الدفتر، فمفيش رقمين يختلفوا. */
+export function ensurePaymentLedger(job, now = new Date()) {
+  if (!Array.isArray(job.payments)) job.payments = [];
+  const paid = Math.max(0, Number(job.paid) || 0);
+  const sum = job.payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  if (paid > sum) job.payments.push({ id: uid('pay'), requestId: `legacy:${job.id || 'job'}`,
+    amount: paid - sum, method: PAYMENT_METHODS.some(m => m.id === job.payMethod) ? job.payMethod : 'cash',
+    at: job.createdAt || now.toISOString(), note: 'مدفوع مسجل قبل دفتر الدفعات' });
+  job.paid = job.payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  return job.payments;
+}
+export function recordPayment(job, { amount, method = 'cash', requestId, note = '', by = '' } = {}, now = new Date()) {
+  ensurePaymentLedger(job, now);
+  const amt = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!requestId) return { ok: false, error: 'الدفعة من غير معرّف طلب — حدّث الصفحة وحاول تاني' };
+  const dup = job.payments.find(p => p.requestId === requestId);
+  if (dup) return { ok: true, duplicate: true, payment: dup, paid: job.paid };
+  if (!(amt > 0)) return { ok: false, error: 'اكتب مبلغ دفعة أكبر من صفر' };
+  if (!PAYMENT_METHODS.some(m => m.id === method)) return { ok: false, error: 'طريقة دفع غير معروفة' };
+  const payment = { id: uid('pay'), requestId: String(requestId).slice(0, 120), amount: amt,
+    method, at: now.toISOString(), note: String(note || '').slice(0, 200), by: String(by || '').slice(0, 80) };
+  job.payments.push(payment);
+  job.paid = job.payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  job.payMethod = method;
+  job.history = job.history || [];
+  job.history.push({ at: now.toISOString(), text: `اتسجلت دفعة ${money(amt)} (${payMethodLabel(method)}) — إجمالي المدفوع ${money(job.paid)}` });
+  return { ok: true, duplicate: false, payment, paid: job.paid };
+}
+// بيع إكسسوار مرة واحدة: نفس requestId (دوسة مزدوجة على «إتمام البيع») ما يعملش بيعتين
+export function addSaleOnce(sales, sale) {
+  const dup = sale.requestId && sales.find(s => s.requestId === sale.requestId);
+  if (dup) return { added: false, sale: dup };
+  sales.unshift(sale);
+  return { added: true, sale };
+}
+
+/* ---------- تقرير قبل / بعد ----------
+   بيقارن فحص الاستلام (قبل) بفحص الجودة بعد الإصلاح (بعد) بند بند، من غير
+   تكلفة/ربح/ملاحظات داخلية — صالح يتبعت للعميل زي ما هو. */
+export function beforeAfterReport(job, shop = 'ورشة صَلِّحها') {
+  const rows = CHECKLIST.map((label, i) => {
+    const before = job.checklist?.[i] ? 'ok' : 'issue';
+    const raw = job.postChecklist?.[i];
+    const after = raw === 'ok' || raw === 'issue' ? raw : 'untested';
+    return { label, before, after, fixed: before === 'issue' && after === 'ok',
+      regressed: before === 'ok' && after === 'issue' };
+  });
+  const t = jobTotals(job);
+  const q = qualityGate(job);
+  const summary = { fixed: rows.filter(r => r.fixed).length,
+    stillIssue: rows.filter(r => r.after === 'issue').length,
+    untested: rows.filter(r => r.after === 'untested').length,
+    okAfter: q.okCount, total: q.total, qualityComplete: q.complete };
+  const mark = v => v === 'ok' ? 'سليم' : v === 'issue' ? 'به عطل' : 'لم يُفحص';
+  const lines = [
+    `تقرير قبل / بعد — ${shop}`,
+    `الجهاز: ${job.brand || ''} ${job.model || ''} · كود التتبع: ${job.code || ''}`,
+    `العطل المُبلّغ: ${job.issue || '—'}`,
+    ...(hasDiagnosis(job) ? [`التشخيص: ${diagnosisNote(job)}`] : []),
+    ...(job.parts?.length ? [`القطع المركّبة: ${job.parts.map(p => `${p.name} ×${p.qty}`).join('، ')}`] : []),
+    'الفحص قبل ← بعد:',
+    ...rows.map(r => `- ${r.label}: ${mark(r.before)} ← ${mark(r.after)}${r.fixed ? ' (اتصلح)' : ''}`),
+    `النتيجة: ${summary.okAfter}/${summary.total} بند سليم بعد الإصلاح${summary.fixed ? `، منها ${summary.fixed} كان به عطل واتصلح` : ''}${summary.stillIssue ? `، ولسه ${summary.stillIssue} به عطل` : ''}${summary.untested ? `، و${summary.untested} لم يُفحص` : ''}.`,
+    `الإجمالي ${money(t.total)} · المدفوع ${money(t.paid)} · المتبقي ${money(t.remaining)}`,
+    ...(job.warrantyDays ? [`الضمان: ${job.warrantyDays} يوم على نفس العطل من التسليم`] : []),
+  ];
+  return { rows, summary, totals: t, text: lines.join('\n') };
+}
+
+/* ---------- طلب صيانة «يبدأ من» العميل ----------
+   العميل يبدأ الطلب قبل ما ييجي (اسم/موبايل/جهاز/عطل)، والورشة تحوّله لتذكرة
+   استلام. محلي على نفس الجهاز دلوقتي وده مكتوب في الواجهة بصراحة؛ السعر
+   النهائي بعد التشخيص وموافقة العميل — «يبدأ من» سعر فحص استرشادي بس لو
+   الورشة حددته، مش وعد بسعر إصلاح. */
+export function validateIntakeRequest(r = {}) {
+  const clean = { customerName: String(r.customerName || '').trim().slice(0, 120),
+    phone: String(r.phone || '').trim().slice(0, 30),
+    brand: String(r.brand || '').trim().slice(0, 60), model: String(r.model || '').trim().slice(0, 60),
+    issue: String(r.issue || '').trim().slice(0, 1000),
+    preferredTime: String(r.preferredTime || '').trim().slice(0, 120) };
+  if (clean.customerName.length < 2) return { ok: false, error: 'اكتب اسمك' };
+  if (!isValidPhoneEG(clean.phone) && !isDemoPhone(clean.phone)) return { ok: false, error: 'رقم الموبايل مش مصري صحيح — راجعه' };
+  if (!clean.model) return { ok: false, error: 'اكتب موديل الجهاز' };
+  if (clean.issue.length < 3) return { ok: false, error: 'اكتب العطل باختصار' };
+  return { ok: true, value: clean };
+}
+export function addIntakeRequestOnce(requests, req) {
+  const dup = req.requestId && requests.find(r => r.requestId === req.requestId);
+  if (dup) return { added: false, request: dup };
+  requests.unshift(req);
+  return { added: true, request: req };
+}
+
 export const money = n => `${Math.round(Number(n) || 0).toLocaleString('en-US')} ج.م`;
 // أرقام كبيرة في عناوين الداشبورد: مختصرة بدون كسور عشان ما تفيضش (الرقم الدقيق في التفاصيل)
 export const moneyCompact = n => { const v = Math.round(Number(n) || 0);
@@ -248,7 +387,21 @@ export function validateBackup(obj) {
     if (j.payMethod != null && !PAYMENT_METHODS.some(m => m.id === j.payMethod)) return bad('طريقة دفع غير معروفة — اترفضت النسخة');
     if (j.rating != null && (!isObj(j.rating) || typeof j.rating.stars !== 'number' || j.rating.stars < 1 || j.rating.stars > 5 || !strOk(j.rating.comment, 300)))
       return bad('تقييم تالف في النسخة — اترفضت');
+    if (j.diagnosis != null && (!isObj(j.diagnosis) || !strOk(j.diagnosis.note, 1000)))
+      return bad('تشخيص تالف في النسخة — اترفضت');
+    if (j.payments != null && (!Array.isArray(j.payments) || j.payments.length > 1000
+      || j.payments.some(p => !isObj(p) || !numOk(p.amount) || !(p.amount > 0)
+        || !strOk(p.requestId, 120) || (p.method != null && !PAYMENT_METHODS.some(m => m.id === p.method)))))
+      return bad('دفتر دفعات تالف في النسخة — اترفضت');
+    if (Array.isArray(j.payments)) { const seen = new Set();
+      for (const p of j.payments) { if (!p.requestId) continue;
+        if (seen.has(p.requestId)) return bad('دفعة مكررة بنفس معرّف الطلب في النسخة — اترفضت');
+        seen.add(p.requestId); } }
   }
+  if (d.intakeRequests != null && (!Array.isArray(d.intakeRequests) || d.intakeRequests.length > 5000
+    || d.intakeRequests.some(r => !isObj(r) || !strOk(r.customerName, 120) || !strOk(r.phone, 40)
+      || !strOk(r.issue, 1000) || (r.status != null && !['new', 'converted', 'dismissed'].includes(r.status)))))
+    return bad('طلبات صيانة تالفة في النسخة — اترفضت');
   { const ids = new Set(), codes = new Set();
     for (const j of d.jobs) {
       if (ids.has(j.id)) return bad('فيه تذكرة مكررة (نفس المعرف) — اترفضت النسخة والبيانات الحالية زي ما هي');
@@ -415,6 +568,16 @@ export function paymentBreakdown({ jobs = [], sales = [] } = {}) {
   const totals = new Map(PAYMENT_METHODS.map(m => [m.id, { id: m.id, label: m.label, repairs: 0, pos: 0, total: 0, count: 0 }]));
   for (const j of jobs) {
     if (j.status === 'cancelled') continue;
+    // دفتر الدفعات هو المصدر لو موجود (كل دفعة بطريقتها)، والمدفوع الكلي للقديم بس
+    if (Array.isArray(j.payments) && j.payments.length) {
+      for (const p of j.payments) {
+        const amt = Math.max(0, Number(p.amount) || 0);
+        if (!amt) continue;
+        const row = totals.get(p.method) || totals.get('cash');
+        row.repairs += amt; row.total += amt; row.count++;
+      }
+      continue;
+    }
     const paid = Math.max(0, Number(j.paid) || 0);
     if (!paid) continue;
     const row = totals.get(j.payMethod) || totals.get('cash');

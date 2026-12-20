@@ -188,7 +188,7 @@ test('UX: أهداف لمس 44px والوضع الليلي ومؤشر الأوف
   const css = readFileSync(new URL('../css/styles.css', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(sw.includes('salihha-v9'), 'SW cache should be salihha-v9');
+  assert.ok(sw.includes('salihha-v10'), 'SW cache should be salihha-v10');
   assert.match(css, /\.postbtns button\{[^}]*min-height:44px/);
   assert.ok(css.includes('body.dark{'), 'Dark mode tokens missing');
   for (const sym of ['toggle-theme', 'offline-bar', 'check-all', 'clear-search', 'navbadge']) {
