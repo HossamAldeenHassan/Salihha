@@ -1,22 +1,184 @@
 name: Build APK
-on: [push, workflow_dispatch]
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "css/**"
+      - "js/**"
+      - "icons/**"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "package.json"
+      - "tests/**"
+      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: salihha-build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: {node-version: 20}
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: 21}
-      - run: npm test
-      - run: npm install @capacitor/core @capacitor/cli @capacitor/android
-      - run: |
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Run tests
+        run: node --test tests/logic.test.mjs tests/worst-day.test.mjs tests/gates.test.mjs
+
+      - name: Resolve version
+        id: ver
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Decide signing mode
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          present=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -n "${!name}" ]; then
+              present=$((present + 1))
+            else
+              missing="$missing $name"
+            fi
+          done
+          if [ "$present" -eq 4 ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "All 4 signing secrets present — building signed release APK."
+          elif [ "$present" -eq 0 ]; then
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets found — building DEBUG prerelease APK."
+          else
+            echo "::error::Partial signing secrets — missing:$missing. Add all 4 or none."
+            exit 1
+          fi
+
+      - name: Prepare web assets and Capacitor Android
+        run: |
+          npm install --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+          rm -rf www
           mkdir -p www
           cp -r index.html css js icons manifest.webmanifest sw.js www/
-      - run: npx cap init Salihha com.hossamaldeenhassan.salihha --web-dir=www
-      - run: npx cap add android
-      - run: npx cap sync android
-      - run: cd android && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: {name: salihha-debug-apk, path: android/app/build/outputs/apk/debug/*.apk}
+          npx cap init Salihha com.hossamaldeenhassan.salihha --web-dir=www
+          npx cap add android
+          npx cap sync android
+
+      - name: Build and sign APK
+        id: apk
+        env:
+          MODE: ${{ steps.signing.outputs.mode }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "release" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/salihha-release.keystore"
+            if ! keytool -list -keystore "$RUNNER_TEMP/salihha-release.keystore" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null; then
+              echo "::error::Keystore check failed — verify KEYSTORE_PASSWORD and KEY_ALIAS."
+              exit 1
+            fi
+            (cd android && ./gradlew assembleRelease)
+            UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+            if [ ! -f "$UNSIGNED" ]; then
+              UNSIGNED="$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)"
+            fi
+            BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+            "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+            OUT_APK="salihha-$VERSION.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/salihha-release.keystore" \
+              --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" \
+              --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled true --v2-signing-enabled true \
+              --out "$OUT_APK" "$RUNNER_TEMP/aligned.apk"
+            "$BT/apksigner" verify "$OUT_APK"
+          else
+            (cd android && ./gradlew assembleDebug)
+            OUT_APK="salihha-$VERSION-debug.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          fi
+          SIZE_BYTES="$(wc -c < "$OUT_APK")"
+          SHA256="$(sha256sum "$OUT_APK" | awk '{print $1}')"
+          echo "apk=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "size_bytes=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: salihha-apk-${{ steps.ver.outputs.version }}-${{ steps.signing.outputs.mode }}
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release or Prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.signing.outputs.mode }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          APK: ${{ steps.apk.outputs.apk }}
+          SIZE_BYTES: ${{ steps.apk.outputs.size_bytes }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          SIZE_MB="$(awk "BEGIN { printf \"%.2f\", $SIZE_BYTES / 1048576 }")"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          if [ "$MODE" = "release" ]; then
+            TAG="v$VERSION"
+            TITLE="صَلِّحها $TAG"
+            printf '%s\n' \
+              "إصدار Android رسمي موقّع بمفتاح ثابت من تطبيق صَلِّحها ($VERSION) — إدارة ورشة صيانة محلية بلا حسابات." \
+              "- الملف: \`$APK\` ($SIZE_MB MB / $SIZE_BYTES bytes)" \
+              "- SHA-256: \`$SHA256\`" \
+              "- صفحة تتبع العميل محاكاة محلية على نفس الجهاز بلا خادم مزامنة." \
+              > "$NOTES_FILE"
+            PRE_FLAG=""
+          else
+            TAG="v$VERSION-debug"
+            TITLE="صَلِّحها v$VERSION (نسخة تجريبية Debug)"
+            printf '%s\n' \
+              "> ⚠️ **تحذير:** نسخة تجريبية موقّعة بمفتاح **debug مؤقت متغير** وليست Release رسميًا موقّعًا." \
+              "> قد يرفض Android تثبيتها فوق نسخة سابقة بتوقيع مختلف — **صدّر نسخة احتياطية JSON من الإعدادات قبل أي حذف.**" \
+              "" \
+              "- الملف: \`$APK\` ($SIZE_MB MB / $SIZE_BYTES bytes)" \
+              "- SHA-256: \`$SHA256\`" \
+              "- الكوميت: \`${{ github.sha }}\`" \
+              "- لتحويل البناء إلى Release رسمي موقّع، أضف أسرار التوقيع الأربعة (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`)." \
+              > "$NOTES_FILE"
+            PRE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" $PRE_FLAG
+          else
+            gh release create "$TAG" "$APK" --title "$TITLE" --notes-file "$NOTES_FILE" $PRE_FLAG
+          fi
+          echo "Published $TAG: https://github.com/HossamAldeenHassan/Salihha/releases/tag/$TAG"

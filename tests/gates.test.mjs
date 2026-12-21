@@ -123,3 +123,12 @@ test('seed: الديمو نفسه ملتزم بالبوابات وأرقامه �
   assert.equal(db.intakeRequests[0].phone, '01000000000');
   assert.equal(L.isDemoPhone(db.intakeRequests[0].phone), true);
 });
+
+test('release workflow publishes honest debug prerelease and customer report hides secrets', async () => {
+  const { readFileSync } = await import('node:fs');
+  const wf = readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(wf.includes('contents: write') && wf.includes('--prerelease') && wf.includes('--notes-file'));
+  assert.ok(wf.includes('KEYSTORE_BASE64') && wf.includes('KEYSTORE_PASSWORD') && wf.includes('KEY_ALIAS') && wf.includes('KEY_PASSWORD'));
+  const rep = L.beforeAfterReport({ brand: 'Samsung', model: 'A52', code: 'SH-1', issue: 'شاشة', checklist: [1, 0], postChecklist: { 0: 'ok', 1: 'ok' }, parts: [{ name: 'شاشة', cost: 400, price: 800, qty: 1 }], lockCipher: { iv: 'x', data: 'y' }, internalNotes: 'سري' }, 'ورشة تجريبية');
+  assert.ok(!rep.text.includes('400') && !rep.text.includes('سري') && !rep.text.includes('lockCipher'));
+});
