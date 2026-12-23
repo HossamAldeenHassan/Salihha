@@ -86,7 +86,7 @@ export function ensurePaymentLedger(job, now = new Date()) {
   job.paid = job.payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
   return job.payments;
 }
-export function recordPayment(job, { amount, method = 'cash', requestId, note = '', by = '' } = {}, now = new Date()) {
+export function recordPayment(job, { amount, method = 'cash', requestId, note = '', by = '', transferRef = '' } = {}, now = new Date()) {
   ensurePaymentLedger(job, now);
   const amt = Math.round((Number(amount) || 0) * 100) / 100;
   if (!requestId) return { ok: false, error: 'الدفعة من غير معرّف طلب — حدّث الصفحة وحاول تاني' };
@@ -95,7 +95,8 @@ export function recordPayment(job, { amount, method = 'cash', requestId, note = 
   if (!(amt > 0)) return { ok: false, error: 'اكتب مبلغ دفعة أكبر من صفر' };
   if (!PAYMENT_METHODS.some(m => m.id === method)) return { ok: false, error: 'طريقة دفع غير معروفة' };
   const payment = { id: uid('pay'), requestId: String(requestId).slice(0, 120), amount: amt,
-    method, at: now.toISOString(), note: String(note || '').slice(0, 200), by: String(by || '').slice(0, 80) };
+    method, at: now.toISOString(), note: String(note || '').slice(0, 200), by: String(by || '').slice(0, 80),
+    ...(String(transferRef || '').trim() ? { transferRef: String(transferRef).trim().slice(0, 60) } : {}) };
   job.payments.push(payment);
   job.paid = job.payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
   job.payMethod = method;
@@ -139,7 +140,10 @@ export function beforeAfterReport(job, shop = 'ورشة صَلِّحها') {
     ...rows.map(r => `- ${r.label}: ${mark(r.before)} ← ${mark(r.after)}${r.fixed ? ' (اتصلح)' : ''}`),
     `النتيجة: ${summary.okAfter}/${summary.total} بند سليم بعد الإصلاح${summary.fixed ? `، منها ${summary.fixed} كان به عطل واتصلح` : ''}${summary.stillIssue ? `، ولسه ${summary.stillIssue} به عطل` : ''}${summary.untested ? `، و${summary.untested} لم يُفحص` : ''}.`,
     `الإجمالي ${money(t.total)} · المدفوع ${money(t.paid)} · المتبقي ${money(t.remaining)}`,
+    ...(job.priceQuote?.priced && job.priceQuote.source !== 'warranty'
+      ? [`السعر المتفق مبدئيًا لقالب «${job.priceQuote.faultType}»: ${money(job.priceQuote.amount)}`] : []),
     ...(job.warrantyDays ? [`الضمان: ${job.warrantyDays} يوم على نفس العطل من التسليم`] : []),
+    ...(job.priceQuote?.warrantyText ? [`شروط الضمان: ${job.priceQuote.warrantyText}`] : []),
   ];
   return { rows, summary, totals: t, text: lines.join('\n') };
 }
@@ -391,8 +395,14 @@ export function validateBackup(obj) {
       return bad('تشخيص تالف في النسخة — اترفضت');
     if (j.payments != null && (!Array.isArray(j.payments) || j.payments.length > 1000
       || j.payments.some(p => !isObj(p) || !numOk(p.amount) || !(p.amount > 0)
-        || !strOk(p.requestId, 120) || (p.method != null && !PAYMENT_METHODS.some(m => m.id === p.method)))))
+        || !strOk(p.requestId, 120) || !strOk(p.transferRef, 60)
+        || (p.method != null && !PAYMENT_METHODS.some(m => m.id === p.method)))))
       return bad('دفتر دفعات تالف في النسخة — اترفضت');
+    if (!strOk(j.faultType, 80) || !strOk(j.warrantyOf, 80) || !strOk(j.promisedAt, 40))
+      return bad('بيانات عطل/ضمان/ميعاد تالفة في النسخة — اترفضت');
+    if (j.priceQuote != null && (!isObj(j.priceQuote) || !numOk(j.priceQuote.amount)
+      || !strOk(j.priceQuote.faultType, 80) || !strOk(j.priceQuote.warrantyText, 500)))
+      return bad('سعر قالب تالف في النسخة — اترفضت');
     if (Array.isArray(j.payments)) { const seen = new Set();
       for (const p of j.payments) { if (!p.requestId) continue;
         if (seen.has(p.requestId)) return bad('دفعة مكررة بنفس معرّف الطلب في النسخة — اترفضت');
@@ -421,6 +431,14 @@ export function validateBackup(obj) {
       || d[k].some(x => !isObj(x) || !numOk(x.total ?? x.amount))))
       return bad('فيه سجلات مالية تالفة — اترفضت النسخة');
   }
+  if (d.faultTemplates != null && (!Array.isArray(d.faultTemplates) || d.faultTemplates.length > 500
+    || d.faultTemplates.some(t => !isObj(t) || !strOk(t.name, 80) || !t.name
+      || !(t.price == null || numOk(t.price, 1e7)) || !numOk(t.warrantyDays, 3650)
+      || !strOk(t.warrantyText, 500)
+      || (t.modelPrices != null && (!Array.isArray(t.modelPrices) || t.modelPrices.length > 50
+        || t.modelPrices.some(e => !isObj(e) || !strOk(e.match, 80)
+          || !(e.price == null || numOk(e.price, 1e7))))))))
+    return bad('قوالب أعطال تالفة في النسخة — اترفضت');
   if (d.shop != null && !isObj(d.shop)) return bad('بيانات الورشة تالفة — اترفضت النسخة');
   return { ok: true, jobs: d.jobs.length, items: d.inventory.length };
 }
@@ -627,4 +645,203 @@ export function toCsv(rows = [], headers = []) {
   const head = headers.map(h => csvCell(h.label)).join(',');
   const body = rows.map(r => headers.map(h => csvCell(typeof h.get === 'function' ? h.get(r) : r[h.key])).join(','));
   return '\uFEFF' + [head, ...body].join('\r\n');
+}
+
+/* ---------- قوالب أعطال بسعر وضمان + سعر موديل أدق + «مش متسعّر» ----------
+   سعر القالب «سعر متفق مبدئيًا» منفصل عن إجمالي التذكرة (قطع + مصنعية − خصم)
+   عشان إضافة قطعة من المخزون ما تحسبش السعر مرتين. تركيبة بلا سعر (لا سعر
+   موديل ولا سعر أساسي، أو سعر موديل أدق فاضي) بتتعلّم «مش متسعّرة» ولا
+   بنخمّن لها رقم أبدًا. السعر صفر سعر حقيقي (مجاني) ومختلف عن «مفيش سعر». */
+export const normText = s => String(s ?? '').toLowerCase().replace(/[ً-ٰٟ]/g, '')
+  .replace(/\s+/g, ' ').trim();
+const priceOrNull = v => (v === null || v === undefined || v === '') ? null
+  : (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1e7 ? Math.round(Number(v) * 100) / 100 : undefined);
+export function validateFaultTemplate(raw = {}) {
+  const name = String(raw.name || '').trim().slice(0, 80);
+  if (name.length < 2) return { ok: false, error: 'اكتب اسم العطل في القالب (مثال: تغيير شاشة)' };
+  const price = priceOrNull(raw.price);
+  if (price === undefined) return { ok: false, error: 'السعر الأساسي مش رقم صحيح — سيبه فاضي لو العطل مش متسعّر' };
+  const warrantyDays = raw.warrantyDays === '' || raw.warrantyDays == null ? 0 : Number(raw.warrantyDays);
+  if (!Number.isInteger(warrantyDays) || warrantyDays < 0 || warrantyDays > 3650)
+    return { ok: false, error: 'مدة الضمان لازم تكون أيام صحيحة من 0 لـ3650' };
+  const modelPrices = [];
+  for (const e of raw.modelPrices || []) {
+    const match = String(e?.match || '').trim().slice(0, 80);
+    if (!match) continue;
+    const p = priceOrNull(e.price);
+    if (p === undefined) return { ok: false, error: `سعر «${match}» مش رقم صحيح — سيبه فاضي لو مش متسعّر` };
+    modelPrices.push({ match, price: p });
+    if (modelPrices.length > 50) return { ok: false, error: 'أسعار الموديلات في القالب الواحد آخرها 50 سطر' };
+  }
+  return { ok: true, value: { name, price, warrantyDays,
+    warrantyText: String(raw.warrantyText || '').trim().slice(0, 500), modelPrices } };
+}
+// سطور «موديل = سعر» من نموذج الإدخال؛ سطر من غير سعر = موديل معروف بس مش متسعّر
+export function parseModelPrices(text = '') {
+  const out = [];
+  for (const line of String(text).split('\n')) {
+    const t = line.trim(); if (!t) continue;
+    const i = Math.max(t.lastIndexOf('='), t.lastIndexOf(':'));
+    const match = (i >= 0 ? t.slice(0, i) : t).trim();
+    const rawPrice = i >= 0 ? t.slice(i + 1).trim() : '';
+    if (!match) return { ok: false, error: `سطر سعر موديل ناقص اسم الموديل: «${t}»` };
+    const price = priceOrNull(rawPrice.replace(/[^\d.]/g, ''));
+    if (rawPrice && price === undefined) return { ok: false, error: `سعر «${match}» مش رقم صحيح` };
+    out.push({ match, price: rawPrice ? price : null });
+  }
+  return { ok: true, value: out };
+}
+export function resolveTemplatePrice(template, brand = '', model = '') {
+  if (!template) return { priced: false, amount: null, source: 'none', label: 'مش متسعّر' };
+  const full = normText(`${brand} ${model}`), mod = normText(model);
+  let best = null;
+  for (const e of template.modelPrices || []) {
+    const m = normText(e.match); if (!m) continue;
+    let score = -1;
+    if (m === full) score = 1000 + m.length;                    // الشركة + الموديل بالظبط
+    else if (mod && m === mod) score = 900 + m.length;          // الموديل بالظبط
+    else if (full.startsWith(m + ' ')) score = 500 + m.length;  // عيلة أعم (iPhone 11 يشمل 11 Pro)
+    else if (mod && mod.startsWith(m + ' ')) score = 400 + m.length;
+    // سعر موديل أدق من الجهاز (11 Pro) ما ينطبقش على الأساسي (11) أبدًا
+    if (score >= 0 && (!best || score > best.score)) best = { score, entry: e };
+  }
+  if (best) {
+    const p = priceOrNull(best.entry.price);
+    return p === null || p === undefined
+      ? { priced: false, amount: null, source: 'model', matched: best.entry.match, label: 'مش متسعّر' }
+      : { priced: true, amount: p, source: 'model', matched: best.entry.match, label: money(p) };
+  }
+  const base = priceOrNull(template.price);
+  return base === null || base === undefined
+    ? { priced: false, amount: null, source: 'none', label: 'مش متسعّر' }
+    : { priced: true, amount: base, source: 'base', label: money(base) };
+}
+export function applyTemplate(job, template, now = new Date()) {
+  const r = resolveTemplatePrice(template, job.brand, job.model);
+  job.templateId = template.id || null;
+  job.faultType = template.name;
+  if (Number.isInteger(template.warrantyDays)) job.warrantyDays = template.warrantyDays;
+  job.priceQuote = { templateId: template.id || null, faultType: template.name,
+    priced: r.priced, amount: r.amount, source: r.source, matched: r.matched || '',
+    warrantyDays: job.warrantyDays || 0, warrantyText: String(template.warrantyText || '').slice(0, 500),
+    at: now.toISOString() };
+  job.history = job.history || [];
+  job.history.push({ at: now.toISOString(), text: r.priced
+    ? `اتطبق قالب «${template.name}» بسعر متفق مبدئيًا ${money(r.amount)}${r.source === 'model' ? ` (سعر موديل ${r.matched})` : ''} وضمان ${job.warrantyDays || 0} يوم`
+    : `اتطبق قالب «${template.name}» — مش متسعّر، السعر بعد التشخيص وموافقة العميل` });
+  return job.priceQuote;
+}
+export const faultTypeOf = job => String(job?.faultType || job?.priceQuote?.faultType || '').trim() || 'غير مصنّف';
+
+/* ---------- فحص ضمان + استلام مرتجع مربوط + نسبة ارتجاع لكل نوع عطل ---------- */
+export function makeWarrantyClaim(job, { id, code, token, requestId, by = '', now = new Date() } = {}) {
+  const claim = { ...structuredClone(job), id: id || uid('job'), warrantyOf: job.id,
+    code, token, status: 'received', priority: 'urgent', // مرتجع الضمان له أولوية ظاهرة
+    issue: `مطالبة ضمان على: ${job.issue}`, parts: [], labor: 0, paid: 0, payments: [], discount: 0,
+    quoteState: 'approved',
+    priceQuote: { templateId: job.templateId || null, faultType: faultTypeOf(job), priced: true,
+      amount: 0, source: 'warranty', matched: '', warrantyDays: job.warrantyDays || 0,
+      warrantyText: job.priceQuote?.warrantyText || '', at: now.toISOString() },
+    diagnosis: { note: `مطالبة ضمان على نفس العطل — التشخيص الأصلي: ${diagnosisNote(job) || job.issue}`,
+      by: String(by || '').slice(0, 80), at: now.toISOString() },
+    lockCipher: null, signature: null, photos: [], timerSec: 0, timerStartedAt: null,
+    createdAt: now.toISOString(), readyAt: null, deliveredAt: null, promisedAt: '',
+    requestId: requestId || uid('req'), rating: undefined,
+    history: [{ at: now.toISOString(), text: `مطالبة ضمان مرتبطة بالتذكرة ${job.code}` }] };
+  delete claim.rating;
+  return claim;
+}
+// فحص ضمان برقم إيصال (كود التتبع) أو IMEI أو موبايل العميل
+export function warrantyLookup(jobs = [], query = '', now = new Date()) {
+  const q = String(query || '').trim(); if (q.length < 3) return [];
+  const qUpper = q.toUpperCase(), digits = q.replace(/\D/g, '');
+  const phoneNorm = digits.length >= 7 ? normalizePhoneEG(q) : '';
+  return jobs
+    .filter(j => j.status === 'delivered' && !j.warrantyOf)
+    .filter(j => String(j.code || '').toUpperCase().includes(qUpper)
+      || (digits.length >= 4 && String(j.imei || '').replace(/\D/g, '').includes(digits))
+      || (phoneNorm && normalizePhoneEG(j.phone || '') === phoneNorm))
+    .map(j => ({ job: j, warranty: warrantyState(j, now), openClaim: findOpenWarrantyClaim(jobs, j.id) }))
+    .sort((a, b) => Number(b.warranty?.active || false) - Number(a.warranty?.active || false)
+      || new Date(b.job.deliveredAt || 0) - new Date(a.job.deliveredAt || 0));
+}
+// نسبة الارتجاع والربح لكل نوع عطل: المقام إصلاحات أصلية اتسلّمت بس،
+// والمطالبات نفسها مش بتتحسب إصلاح جديد عشان النسبة ما تتخففش
+export function faultStats(jobs = []) {
+  const byId = new Map(jobs.map(j => [j.id, j]));
+  const rows = new Map();
+  const row = type => { if (!rows.has(type)) rows.set(type,
+    { faultType: type, delivered: 0, claims: 0, revenue: 0, profit: 0, rate: null }); return rows.get(type); };
+  for (const j of jobs) {
+    if (j.warrantyOf) { row(faultTypeOf(byId.get(j.warrantyOf) || j)).claims++; continue; }
+    if (j.status !== 'delivered') continue;
+    const r = row(faultTypeOf(j)), t = jobTotals(j);
+    r.delivered++; r.revenue += t.total; r.profit += t.profit;
+  }
+  for (const r of rows.values()) r.rate = r.delivered ? Math.round(r.claims / r.delivered * 1000) / 10 : null;
+  return [...rows.values()].sort((a, b) => b.delivered - a.delivered || b.claims - a.claims);
+}
+
+/* ---------- «محتاج تدخّل دلوقتي» + دخل متوقع ----------
+   كل تذكرة بتظهر في مجموعة واحدة بس (الأهم الأول) عشان الرئيسية ما تكررش
+   نفس الجهاز: جاهز>3 أيام، مدين بعد التسليم، متأخر عن معاد التسليم المتفق،
+   مستني موافقة، مستني قطع. */
+export function needsAction(jobs = [], now = new Date()) {
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  const groups = { readyStale: [], debtors: [], late: [], waitingApproval: [], waitingParts: [] };
+  let readyRemaining = 0, openRemaining = 0, debtorRemaining = 0;
+  const oldest = key => (a, b) => new Date(a[key] || a.createdAt || 0) - new Date(b[key] || b.createdAt || 0);
+  for (const j of jobs) {
+    const t = jobTotals(j);
+    if (j.status === 'ready') readyRemaining += t.remaining;
+    if (OPEN_STATUSES.includes(j.status)) openRemaining += t.remaining;
+    if (j.status === 'delivered' && t.remaining > 0) debtorRemaining += t.remaining;
+    if (j.status === 'ready' && j.readyAt && daysBetween(j.readyAt, now) >= 3) groups.readyStale.push(j);
+    else if (j.status === 'delivered' && t.remaining > 0) groups.debtors.push(j);
+    else if (OPEN_STATUSES.includes(j.status) && j.promisedAt
+      && new Date(j.promisedAt) < today && !isNaN(new Date(j.promisedAt))) groups.late.push(j);
+    else if (j.status === 'waiting_approval') groups.waitingApproval.push(j);
+    else if (j.status === 'waiting_parts') groups.waitingParts.push(j);
+  }
+  groups.readyStale.sort(oldest('readyAt')); groups.debtors.sort(oldest('deliveredAt'));
+  groups.late.sort(oldest('promisedAt')); groups.waitingApproval.sort(oldest('createdAt'));
+  groups.waitingParts.sort(oldest('createdAt'));
+  const count = Object.values(groups).reduce((s, g) => s + g.length, 0);
+  return { ...groups, count,
+    expected: { readyRemaining, openRemaining, debtorRemaining,
+      collectableNow: readyRemaining + debtorRemaining } };
+}
+
+/* ---------- تنبيه تكرار رقم عملية تحويل (إنستاباي / محفظة) ---------- */
+export const normalizeTransferRef = ref => String(ref ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export function findDuplicateTransfer({ jobs = [], sales = [] } = {}, ref, { excludeRequestId = '' } = {}) {
+  const key = normalizeTransferRef(ref);
+  if (key.length < 4) return [];
+  const hits = [];
+  for (const j of jobs) for (const p of j.payments || []) {
+    if (excludeRequestId && p.requestId === excludeRequestId) continue;
+    if (normalizeTransferRef(p.transferRef) === key)
+      hits.push({ kind: 'payment', code: j.code || '', customerName: j.customerName || '',
+        amount: Math.max(0, Number(p.amount) || 0), method: p.method || 'cash', at: p.at || '' });
+  }
+  for (const s of sales) {
+    if (excludeRequestId && s.requestId === excludeRequestId) continue;
+    if (normalizeTransferRef(s.transferRef) === key)
+      hits.push({ kind: 'sale', code: '', customerName: '', amount: Math.max(0, Number(s.total) || 0),
+        method: s.payMethod || 'cash', at: s.at || '' });
+  }
+  return hits;
+}
+
+/* ---------- نسخ أمان دوّارة محلية + نسخة قبل الاستيراد ----------
+   آخر 3 نسخ على نفس الجهاز (من غير PIN)، الأحدث الأول. دي حماية من غلطة
+   استيراد/مسح، مش بديل عن تصدير ملف برّه الجهاز. */
+export const MAX_SNAPSHOTS = 3;
+export function makeSnapshot(db, label = 'نسخة أمان', now = new Date()) {
+  return { id: uid('snap'), at: now.toISOString(), label: String(label).slice(0, 80),
+    jobs: (db.jobs || []).length, data: stripCredentials(db) };
+}
+export function rotateSnapshots(list = [], snapshot, max = MAX_SNAPSHOTS) {
+  return [snapshot, ...(Array.isArray(list) ? list : []).filter(s => s && s.id !== snapshot.id)]
+    .slice(0, Math.max(1, max));
 }

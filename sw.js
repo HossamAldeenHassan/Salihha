@@ -1,5 +1,5 @@
 // صَلِّحها Service Worker — شبكة أولًا للتنقل، وتحديث بالخلفية للأصول الثابتة (SWR)
-const CACHE = 'salihha-v10';
+const CACHE = 'salihha-v11';
 const ASSETS = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/logic.js', 'js/icons.js', 'js/seed.js', 'js/lock.js', 'manifest.webmanifest', 'icons/icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

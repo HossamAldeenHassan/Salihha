@@ -6,7 +6,8 @@ import { icon, logoSVG } from './icons.js';
 import { seed } from './seed.js';
 import { createLock } from './lock.js';
 
-const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user', THEME_KEY = 'salihha_theme';
+const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user', THEME_KEY = 'salihha_theme', SNAP_KEY = 'salihha_snapshots';
+const APP_VERSION = '1.2.0';
 const { encryptLock, decryptLock } = createLock(KEY_KEY);
 let theme = 'light';
 try { theme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch {}
@@ -44,6 +45,7 @@ const downloadTextFile = (name, text, mime) => {
 function normalizeDb(d) { d = L.sanitizeDemoPhones(d);
   if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.inventory)) return seed();
   if (!Array.isArray(d.intakeRequests)) d.intakeRequests = [];
+  if (!Array.isArray(d.faultTemplates)) d.faultTemplates = []; // نسخة قديمة من غير قوالب: فاضية، ما نخترعش أسعار
   d.jobs.forEach(j => L.ensurePaymentLedger(j)); // مدفوع قديم من غير دفتر يتحول لدفعة واحدة موثقة
   const missing = !d.shop || !Array.isArray(d.users) || !d.users.length || !Array.isArray(d.sales) || !Array.isArray(d.expenses);
   if (!missing) return d;
@@ -57,13 +59,28 @@ let db;
 try { db = normalizeDb(JSON.parse(localStorage.getItem(DB_KEY))); } catch { db = seed(); }
 const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { toast('مساحة التخزين المحلية مليانة — صدّر نسخة احتياطية وامسح صور قديمة'); } };
 save();
+/* نسخ أمان دوّارة على نفس الجهاز: آخر 3، من غير PIN. حماية من غلطة
+   استيراد/مسح، مش بديل عن ملف JSON برّه الجهاز. */
+const loadSnapshots = () => { try { const a = JSON.parse(localStorage.getItem(SNAP_KEY));
+  return Array.isArray(a) ? a.filter(x => x && x.data && Array.isArray(x.data.jobs)) : []; } catch { return []; } };
+function saveSnapshot(label, { quiet = false } = {}) {
+  try {
+    const list = L.rotateSnapshots(loadSnapshots(), L.makeSnapshot(db, label));
+    localStorage.setItem(SNAP_KEY, JSON.stringify(list));
+    if (!quiet) toast('اتحفظت نسخة أمان على الجهاز (آخر 3 نسخ بتتخزن بالتناوب)');
+    return true;
+  } catch { if (!quiet) toast('مش قادر أحفظ نسخة الأمان — التخزين مليان، صدّر ملف JSON برّه الجهاز'); return false; }
+}
+{ const snaps = loadSnapshots(); // نسخة يومية تلقائية لو آخر واحدة عدّى عليها يوم
+  if (!snaps.length || Date.now() - new Date(snaps[0].at).getTime() > 86400000)
+    saveSnapshot('نسخة يومية تلقائية', { quiet: true }); }
 let currentUserId = localStorage.getItem(USER_KEY) || 'u_owner';
 const me = () => db.users.find(u => u.id === currentUserId) || db.users[0];
 const can = perm => ({ owner: ['all'], tech: ['jobs', 'intake', 'timer', 'lock'], cashier: ['jobs', 'intake', 'pos'] }[me().role] || []).some(p => p === 'all' || p === perm);
 const jobById = id => db.jobs.find(j => j.id === id);
 const techName = id => (db.users.find(u => u.id === id) || {}).name || 'غير مُسند';
 
-let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], posPayMethod = 'cash', intakeStep = 1, draft = null, timerTick = null, jobsLimit = 50, searchQuery = '', portalRating = 5, lastFocusEl = null, checkoutRequestId = L.uid('sale'), checkingOut = false, requestDraft = null, payRequestIds = {};
+let view = 'home', jobsMode = 'kanban', jobsFilter = 'all', jobsQuery = '', sheet = null, cart = [], posPayMethod = 'cash', intakeStep = 1, draft = null, timerTick = null, jobsLimit = 50, searchQuery = '', portalRating = 5, lastFocusEl = null, checkoutRequestId = L.uid('sale'), checkingOut = false, requestDraft = null, payRequestIds = {}, templateEditId = null, warrantyQuery = '';
 const captureFocus = () => { if (document.activeElement && !document.activeElement.closest('.sheet-wrap')) lastFocusEl = document.activeElement; };
 const closeSheet = () => { sheet = null; pinState = null; render(); if (lastFocusEl && lastFocusEl.isConnected) { lastFocusEl.focus(); lastFocusEl = null; } };
 
@@ -73,6 +90,9 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 const statusChip = j => { const s = L.statusOf(j.status); return `<span class="chip" style="color:${s.color};background:color-mix(in srgb, ${s.color} 12%, #fffdf8)"><i></i>${s.label}</span>`; };
 const urgentChip = j => j.priority === 'urgent' && !['delivered','cancelled'].includes(j.status) ? '<span class="chip danger">مستعجل</span>' : '';
 const forgottenChip = j => { const f = L.forgottenTier(j); return f ? `<span class="chip ${f.tier >= 30 ? 'danger' : 'warn'}">${icon('alert', 14)} ${f.label} (${f.days} يوم)</span>` : ''; };
+const warrantyChip = j => j.warrantyOf ? `<span class="chip warn">${icon('shield', 14)} مرتجع ضمان</span>` : '';
+const unpricedChip = j => j.priceQuote && !j.priceQuote.priced && !['delivered', 'cancelled'].includes(j.status)
+  ? '<span class="chip danger">مش متسعّر</span>' : '';
 
 function jobCard(j, compact = false) {
   const t = L.jobTotals(j);
@@ -80,7 +100,7 @@ function jobCard(j, compact = false) {
     <div class="top"><div><h3>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h3>
     <p class="meta">${esc(j.issue)} · ${esc(techName(j.techId))} · <span title="${fmtDate(j.createdAt)}">${relDate(j.createdAt)}</span></p></div>
     <span class="code ltr">${esc(j.code)}</span></div>
-    <div class="foot">${statusChip(j)}${urgentChip(j)}${forgottenChip(j)}
+    <div class="foot">${statusChip(j)}${urgentChip(j)}${warrantyChip(j)}${unpricedChip(j)}${forgottenChip(j)}
       <span class="num"><b>${L.money(t.total)}</b>${t.remaining ? ` · باقي <b style="color:var(--danger)">${L.money(t.remaining)}</b>` : ''}</span></div>
     ${compact ? `<div class="move-row">
       <button data-action="move" data-id="${j.id}" data-dir="-1" aria-label="رجوع مرحلة">‹ السابق</button>
@@ -148,6 +168,24 @@ function vRequest() {
   </div>`;
 }
 
+/* ---------------- «محتاج تدخّل دلوقتي» على الرئيسية ---------------- */
+function needsActionSection() {
+  const na = L.needsAction(db.jobs);
+  const e = na.expected;
+  const expectedLine = e.collectableNow || e.openRemaining
+    ? `<p class="view-sub" style="margin:-4px 0 10px">دخل متوقع يتحصّل دلوقتي: <b class="num">${L.money(e.collectableNow)}</b>${e.readyRemaining ? ` (جاهز ${L.money(e.readyRemaining)})` : ''}${e.debtorRemaining ? ` (مدينين بعد التسليم ${L.money(e.debtorRemaining)})` : ''}${e.openRemaining ? ` · ومتبقي على شغل مفتوح ${L.money(e.openRemaining)}` : ''}</p>` : '';
+  if (!na.count) return `<div class="section-head"><h2>محتاج تدخّل دلوقتي</h2></div>${expectedLine}
+    <div class="empty"><b>مفيش حاجة مستعجلة</b>مفيش جاهز متأخر ولا مدين ولا مستني موافقة أو قطع — الشغل ماشي.</div>`;
+  const groups = [['readyStale', 'جاهز أكثر من 3 أيام ولسه ما اتسلّمش'],
+    ['debtors', 'استلم جهازه ولسه عليه فلوس'], ['late', 'متأخر عن معاد التسليم المتفق'],
+    ['waitingApproval', 'مستني موافقة العميل على السعر'], ['waitingParts', 'مستني قطع غيار']];
+  return `<div class="section-head"><h2>محتاج تدخّل دلوقتي (${na.count})</h2></div>${expectedLine}
+  ${groups.filter(([k]) => na[k].length).map(([k, label]) =>
+    `<div class="section-head" style="margin-top:10px"><h2 style="font-size:1rem">${label} (${na[k].length})</h2></div>
+     ${na[k].slice(0, 5).map(j => jobCard(j)).join('')}
+     ${na[k].length > 5 ? `<p style="color:var(--muted);text-align:center">+ ${na[k].length - 5} تذكرة تانية في المجموعة دي — شوفها في «الشغل»</p>` : ''}`).join('')}`;
+}
+
 /* ---------------- Dashboard ---------------- */
 function vHome() {
   const open = db.jobs.filter(j => L.OPEN_STATUSES.includes(j.status));
@@ -184,9 +222,8 @@ function vHome() {
     <div class="card kpi ${low.length ? 'alert' : ''}"><p class="k">${icon('box', 17)} مخزون بيخلص</p><p class="v num">${low.length ? `${low.length} صنف` : 'المخزون تمام'}</p><p class="s">${low.slice(0, 2).map(i => esc(i.name)).join('، ') || 'مفيش صنف قرب يخلص'}</p></div>
   </div>
 
+  ${needsActionSection()}
   ${intakeInbox()}
-  ${forgotten.length ? `<div class="section-head"><h2>أجهزة منسية — كلّم أصحابها</h2></div>
-    ${forgotten.map(({ j }) => jobCard(j)).join('')}` : ''}
 
   <div class="section-head"><h2>أحدث الشغل</h2><button class="linkbtn" data-action="nav" data-view="jobs">عرض الكل</button></div>
   ${open.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 4).map(j => jobCard(j)).join('') || '<div class="empty"><b>مفيش شغل مفتوح</b>استلم أول جهاز من زر «استلام» اللي تحت.</div>'}`;
@@ -251,7 +288,16 @@ const liveTimer = j => j.timerSec + (j.timerStartedAt ? Math.floor((Date.now() -
 
 /* ---------------- Intake (استلام في دقيقتين) ---------------- */
 function newDraft() {
-  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', payMethod: 'cash', checklist: {}, photos: [], signature: null, conditionNotes: '' };
+  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', payMethod: 'cash', transferRef: '', faultTemplateId: '', promisedAt: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
+}
+const templateById = id => (db.faultTemplates || []).find(t => t.id === id) || null;
+function templatePreviewHtml(d) {
+  const tpl = templateById(d.faultTemplateId);
+  if (!tpl) return '';
+  const r = L.resolveTemplatePrice(tpl, d.brand, d.model);
+  return r.priced
+    ? `<p class="notice ok" style="margin:8px 0 0">سعر قالب «${esc(tpl.name)}»${r.source === 'model' ? ` لموديل ${esc(r.matched)}` : ''}: <b class="num">${L.money(r.amount)}</b> · ضمان ${tpl.warrantyDays || 0} يوم${tpl.warrantyText ? ` — ${esc(tpl.warrantyText)}` : ''}<br>ده سعر متفق مبدئيًا؛ إجمالي التذكرة بيتحسب من القطع والمصنعية.</p>`
+    : `<p class="notice warn" style="margin:8px 0 0"><b>مش متسعّر:</b> قالب «${esc(tpl.name)}» مالوش سعر${d.model ? ` لموديل ${esc(d.brand)} ${esc(d.model)}` : ' للموديل ده'} — ما تقولش رقم للعميل، السعر بعد التشخيص وموافقته. ضمان القالب ${tpl.warrantyDays || 0} يوم.</p>`;
 }
 function vIntake() {
   if (!draft) draft = newDraft();
@@ -269,6 +315,14 @@ function vIntake() {
     <div class="field"><label for="f-imei">IMEI / سيريال (اختياري)</label><input id="f-imei" type="text" inputmode="numeric" dir="ltr" style="text-align:end" value="${esc(d.imei)}" data-draft="imei"></div>
     <div class="field"><label for="f-tech">الفني المسؤول</label><select id="f-tech" data-draft="techId">${db.users.filter(u => u.role !== 'cashier').map(u => `<option value="${u.id}" ${d.techId === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div></div>
     <div class="field"><label for="f-issue">العطل زي ما العميل قاله *</label><textarea id="f-issue" data-draft="issue" placeholder="مثال: الشاشة مكسورة من وقعة، اللمس بيعلّق فوق">${esc(d.issue)}</textarea></div>
+    <div class="cols"><div class="field"><label for="f-tpl">قالب عطل (سعر وضمان جاهزين)</label>
+      <select id="f-tpl" data-draft="faultTemplateId"><option value="">من غير قالب</option>
+      ${(db.faultTemplates || []).map(t => `<option value="${t.id}" ${d.faultTemplateId === t.id ? 'selected' : ''}>${esc(t.name)}${t.price == null && !(t.modelPrices || []).some(e => e.price != null) ? ' — مش متسعّر' : ''}</option>`).join('')}</select>
+      <p class="hint">${(db.faultTemplates || []).length ? 'السعر الأدق للموديل بيطبق لوحده، واللي مالوش سعر بيظهر «مش متسعّر».' : 'لسه مفيش قوالب — ضيفها من «المزيد» عشان الاستلام يبقى بسعر ثابت.'}</p></div>
+    <div class="field"><label for="f-promised">معاد تسليم متفق (اختياري)</label>
+      <input id="f-promised" type="date" data-draft="promisedAt" value="${esc(d.promisedAt || '')}">
+      <p class="hint">لو عدّى المعاد والجهاز لسه في الورشة هيظهر في «محتاج تدخّل دلوقتي».</p></div></div>
+    <div id="tpl-preview">${templatePreviewHtml(d)}</div>
     <div class="cols"><div class="field"><label for="f-acc">إكسسوار مع الجهاز</label><input id="f-acc" type="text" value="${esc(d.accessories)}" data-draft="accessories"></div>
     <div class="field"><label for="f-pri">الأولوية</label><select id="f-pri" data-draft="priority"><option value="normal" ${d.priority === 'normal' ? 'selected' : ''}>عادية</option><option value="urgent" ${d.priority === 'urgent' ? 'selected' : ''}>مستعجل — العميل مستني</option></select></div></div>
     <button class="btn petrol block" data-action="intake-next">التالي: الفحص والصور</button>`;
@@ -288,6 +342,9 @@ function vIntake() {
       <p class="hint">بيتخزن مشفّر على الجهاز ده، مش بيظهر إلا برقمك السري، وبيتمسح نهائيًا لحظة تسليم الجهاز.</p></div>
     <div class="cols"><div class="field"><label for="f-paid">عربون مدفوع دلوقتي (ج.م)</label><input id="f-paid" type="number" inputmode="numeric" min="0" value="${esc(d.paid)}" data-draft="paid" placeholder="0"></div>
     <div class="field"><label for="f-paym">طريقة الدفع</label><select id="f-paym" data-draft="payMethod">${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${d.payMethod === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div></div>
+    <div class="field"><label for="f-transfer">رقم عملية التحويل (إنستاباي/محفظة — اختياري)</label>
+      <input id="f-transfer" type="text" dir="ltr" style="text-align:end" value="${esc(d.transferRef || '')}" data-draft="transferRef" placeholder="رقم العملية من رسالة التأكيد">
+      <p class="hint">لو الرقم اتسجل قبل كده هننبهك قبل ما نكمل — حماية من تسجيل نفس التحويل مرتين.</p></div>
     <div class="field"><label>توقيع العميل على الاستلام والشروط</label>
       <canvas class="sig" id="sig" width="640" height="340" aria-label="مساحة توقيع العميل"></canvas>
       <div class="btnrow" style="margin-top:8px"><button class="btn small" data-action="sig-clear">مسح التوقيع</button></div>
@@ -306,6 +363,10 @@ async function submitIntake() {
   submitting = true;
   try {
   const d = draft;
+  if (nonNeg(d.paid) > 0 && d.transferRef?.trim()) {
+    const dup = L.findDuplicateTransfer(db, d.transferRef);
+    if (dup.length && !confirm(`تنبيه: رقم العملية «${d.transferRef.trim()}» اتسجل قبل كده (${dup.map(x => `${L.money(x.amount)}${x.code ? ' على تذكرة ' + x.code : ' في بيعة إكسسوار'}`).join('، ')}). ده نفس التحويل ولا تحويل جديد؟ دوس «موافق» بس لو متأكد إنه جديد.`)) return;
+  }
   let lockCipher = null, lockSkipped = false;
   if (d.lock.trim()) {
     try { lockCipher = await encryptLock(d.lock.trim()); }
@@ -319,11 +380,14 @@ async function submitIntake() {
     checklist: { ...d.checklist }, photos: d.photos.filter(Boolean), signature: d.signature,
     lockCipher, status: 'received', techId: d.techId, priority: d.priority,
     parts: [], labor: 0, discount: 0, paid: 0, payments: [], payMethod: d.payMethod || 'cash', quoteState: 'none', warrantyDays: 30,
+    faultType: '', templateId: null, priceQuote: null, promisedAt: d.promisedAt || '',
     timerSec: 0, timerStartedAt: null, createdAt: nowISO(),
     history: [{ at: nowISO(), text: `تم استلام الجهاز بواسطة ${me().name}` }],
   };
+  const tpl = templateById(d.faultTemplateId);
+  if (tpl) L.applyTemplate(job, tpl); // سعر متفق مبدئيًا + ضمان القالب، من غير ما يلمس إجمالي القطع/المصنعية
   if (nonNeg(d.paid) > 0) L.recordPayment(job, { amount: nonNeg(d.paid), method: d.payMethod || 'cash',
-    requestId: d.requestId + ':deposit', note: 'عربون عند الاستلام', by: me().name });
+    requestId: d.requestId + ':deposit', note: 'عربون عند الاستلام', by: me().name, transferRef: d.transferRef || '' });
   const { added, job: saved } = L.addJobOnce(db.jobs, job); // نفس المسودة مرتين = تذكرة واحدة وعربون واحد
   save(); draft = null; intakeStep = 1; view = 'jobs';
   openJobSheet(saved.id, added); render();
@@ -366,6 +430,9 @@ function openJobSheet(id, justCreated = false) {
       <dt>العميل</dt><dd>${esc(j.customerName)}</dd>
       <dt>الموبايل</dt><dd class="ltr num">${esc(j.phone)} ${j.phone && !L.isDemoPhone(j.phone) ? `<a class="btn small" style="margin-inline-start:8px" href="tel:${esc(j.phone.replace(/[^\d+]/g, ''))}">اتصال</a>` : ''}</dd>
       <dt>العطل</dt><dd>${esc(j.issue)}</dd>
+      ${j.faultType ? `<dt>نوع العطل</dt><dd>${esc(j.faultType)}</dd>` : ''}
+      ${j.warrantyOf ? `<dt>مرتجع ضمان</dt><dd>مربوط بالتذكرة الأصلية <span class="code ltr">${esc((jobById(j.warrantyOf) || {}).code || '')}</span> — له أولوية</dd>` : ''}
+      ${j.promisedAt ? `<dt>معاد التسليم المتفق</dt><dd>${fmtDate(j.promisedAt)}</dd>` : ''}
       ${j.imei ? `<dt>IMEI</dt><dd class="ltr num">${esc(j.imei)}</dd>` : ''}
       <dt>الفني</dt><dd>${esc(techName(j.techId))}</dd>
       <dt>الاستلام</dt><dd>${fmtDate(j.createdAt)} (${relDate(j.createdAt)})</dd>
@@ -399,6 +466,9 @@ function openJobSheet(id, justCreated = false) {
       </div></div>
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">التكلفة والموافقة</h3>
+      ${j.priceQuote ? (j.priceQuote.priced
+        ? `<p class="notice ok" style="margin:0 0 10px">${j.priceQuote.source === 'warranty' ? 'إصلاح ضمان — من غير تكلفة على العميل على نفس العطل.' : `سعر قالب «${esc(j.priceQuote.faultType)}» المتفق مبدئيًا${j.priceQuote.source === 'model' ? ` لموديل ${esc(j.priceQuote.matched)}` : ''}: <b class="num">${L.money(j.priceQuote.amount)}</b>`} · ضمان ${j.priceQuote.warrantyDays || 0} يوم${j.priceQuote.warrantyText ? `<br>${esc(j.priceQuote.warrantyText)}` : ''}</p>`
+        : `<p class="notice warn" style="margin:0 0 10px"><b>مش متسعّر:</b> قالب «${esc(j.priceQuote.faultType)}» مالوش سعر للموديل ده — السعر النهائي بعد التشخيص وموافقة العميل، وما تبعتش عرض سعر برقم مخترع.</p>`) : ''}
       ${j.parts.length ? j.parts.map((p, i) => `<div class="cartline"><span>${esc(p.name)} × ${p.qty}</span><span class="num">${L.money(p.price * p.qty)}
         <button class="linkbtn" data-action="remove-part" data-id="${j.id}" data-i="${i}" aria-label="حذف القطعة">حذف</button></span></div>`).join('') : '<p style="color:var(--muted);margin:0 0 8px">لسه مفيش قطع مضافة.</p>'}
       <div class="form" style="gap:10px;margin-top:10px">
@@ -416,9 +486,12 @@ function openJobSheet(id, justCreated = false) {
             <div class="field"><label for="pay-amount">المبلغ (ج.م)</label><input id="pay-amount" type="number" inputmode="numeric" min="0" placeholder="0" data-id="${j.id}"></div>
             <div class="field"><label for="pay-method">طريقة الدفع</label><select id="pay-method">${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${(j.payMethod || 'cash') === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
           </div>
+          <div class="field" style="margin-top:8px"><label for="pay-transfer">رقم عملية التحويل (إنستاباي/محفظة — اختياري)</label>
+            <input id="pay-transfer" type="text" dir="ltr" style="text-align:end" placeholder="رقم العملية من رسالة التأكيد">
+            <p class="hint">لو الرقم اتسجل قبل كده على أي تذكرة أو بيعة هننبهك قبل التسجيل.</p></div>
           <button class="btn small primary" style="margin-top:10px" data-action="record-payment" data-id="${j.id}" data-req="${payRequestIds[j.id] ??= L.uid('payreq')}">تسجيل الدفعة</button>
           <p class="hint" style="color:var(--muted);font-size:.82rem;margin:8px 0 0">كل دفعة ليها معرّف طلب ثابت: الدوسة المزدوجة أو إعادة المحاولة ما بتسجلش الدفعة مرتين. المدفوع الكلي بيتحسب من الدفتر اللي تحت.</p>
-          ${(j.payments || []).length ? `<div style="margin-top:10px">${j.payments.slice().reverse().map(pay => `<div class="cartline"><span>${fmtDate(pay.at)} · ${esc(L.payMethodLabel(pay.method))}${pay.note ? ` · ${esc(pay.note)}` : ''}</span><span class="num">${L.money(pay.amount)}</span></div>`).join('')}</div>`
+          ${(j.payments || []).length ? `<div style="margin-top:10px">${j.payments.slice().reverse().map(pay => `<div class="cartline"><span>${fmtDate(pay.at)} · ${esc(L.payMethodLabel(pay.method))}${pay.transferRef ? ` · عملية <span class="ltr num">${esc(pay.transferRef)}</span>` : ''}${pay.note ? ` · ${esc(pay.note)}` : ''}</span><span class="num">${L.money(pay.amount)}</span></div>`).join('')}</div>`
             : '<p style="color:var(--muted);margin:10px 0 0">لسه مفيش دفعات مسجلة على التذكرة دي.</p>'}
         </div>
       </div>
@@ -508,6 +581,8 @@ function vPOS() {
       + `<div class="cartline" style="font-size:1.1rem"><span>الإجمالي</span><span class="num">${L.money(total)}</span></div>
          <div class="field" style="margin-top:10px"><label for="pos-pay">طريقة الدفع</label>
            <select id="pos-pay" data-pos-pay>${L.PAYMENT_METHODS.map(m => `<option value="${m.id}" ${posPayMethod === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
+         <div class="field" style="margin-top:8px"><label for="pos-transfer">رقم عملية التحويل (إنستاباي/محفظة — اختياري)</label>
+           <input id="pos-transfer" type="text" dir="ltr" style="text-align:end" placeholder="رقم العملية — هننبهك لو اتسجل قبل كده"></div>
          <button class="btn primary block" style="margin-top:12px" data-action="checkout">إتمام البيع — ${L.money(total)}</button>`
       : '<p style="color:var(--muted);margin:0">السلة فاضية — دوس على صنف فوق عشان تبدأ البيع.</p>'}
   </div>
@@ -582,6 +657,12 @@ function vReports() {
     <p>${[open ? `مفتوح ${open}` : '', done ? `اتسلّم ${done}` : '', mins ? `وقت شغل ${L.fmtDuration(mins)}` : ''].filter(Boolean).join(' · ') || 'لسه مفيش شغل متسجل'}${commTxt}</p></div><b class="num">${L.money(profit)}</b></div>`;
   }).join('')}
   ${payRows.length ? `<div class="section-head"><h2>توزيع طرق الدفع</h2></div><div class="card"><table>${payRows.map(x => `<tr><td>${esc(x.label)} (${x.count})</td><td class="num">${L.money(x.total)}</td></tr>`).join('')}</table></div>` : ''}
+  ${(() => { const fs = L.faultStats(db.jobs).filter(r => r.delivered || r.claims);
+    return fs.length ? `<div class="section-head"><h2>نسبة الارتجاع والربح لكل نوع عطل</h2></div>
+    <div class="card" style="overflow-x:auto"><table><tr><th>نوع العطل</th><th>اتسلّم</th><th>مرتجع ضمان</th><th>نسبة الارتجاع</th><th>ربح</th></tr>
+    ${fs.map(r => `<tr><td>${esc(r.faultType)}</td><td class="num">${r.delivered}</td><td class="num">${r.claims}</td>
+      <td class="num">${r.rate == null ? '—' : r.rate + '%'}</td><td class="num">${L.money(r.profit)}</td></tr>`).join('')}</table>
+    <p style="color:var(--muted);font-size:.85rem;margin:8px 0 0">النسبة = مطالبات ضمان ÷ إصلاحات أصلية اتسلّمت من نفس النوع. المطالبة نفسها مش بتتحسب إصلاح جديد.</p></div>` : ''; })()}
   ${rStats.count > 0 ? `<div class="section-head"><h2>تقييمات العملاء</h2></div><div class="card"><p style="margin:0">المتوسط: <b class="num">${rStats.avg} / 5</b> (${rStats.count} تقييم)</p></div>` : ''}
   <div class="section-head"><h2>المصروفات</h2></div>
   ${db.expenses.length ? db.expenses.map(e => `<div class="itemrow"><div class="grow"><h3>${esc(e.label)}</h3><p>${fmtDate(e.at)}</p></div><b class="num">− ${L.money(e.amount)}</b></div>`).join('') : '<div class="empty"><b>مفيش مصروفات متسجلة</b>ضيف أول مصروف من النموذج اللي تحت عشان الربح الحقيقي يبقى دقيق.</div>'}
@@ -599,9 +680,31 @@ function vReports() {
 
 /* ---------------- More / settings ---------------- */
 let moreSub = null;
+function vWarranty() {
+  const q = warrantyQuery.trim();
+  const results = q.length >= 3 ? L.warrantyLookup(db.jobs, q)
+    : db.jobs.filter(j => j.status === 'delivered' && !j.warrantyOf && L.warrantyState(j)?.active)
+        .map(j => ({ job: j, warranty: L.warrantyState(j), openClaim: L.findOpenWarrantyClaim(db.jobs, j.id) }));
+  return `<h2 class="view-title">فحص الضمان</h2>
+  <p class="view-sub">ابحث برقم الإيصال (كود التتبع) أو IMEI أو موبايل العميل، وافتح مرتجع ضمان مربوط بالتذكرة الأصلية بضغطة.</p>
+  <div class="search" style="margin-bottom:12px"><label class="sr" for="wq" style="position:absolute;left:-9999px">بحث ضمان</label>
+    <input id="wq" type="search" placeholder="كود التتبع / IMEI / رقم الموبايل…" value="${esc(warrantyQuery)}" data-warranty-search></div>
+  ${q.length < 3 ? '<p class="view-sub">الضمانات الشغالة دلوقتي:</p>' : ''}
+  ${results.length ? results.map(({ job: j, warranty: w, openClaim }) => `<div class="itemrow"><div class="grow">
+      <h3>${esc(j.brand)} ${esc(j.model)} — ${esc(L.displayName(j.customerName))}</h3>
+      <p><span class="code ltr">${esc(j.code)}</span>${j.faultType ? ` · ${esc(j.faultType)}` : ''} · اتسلّم ${fmtDate(j.deliveredAt)} ·
+      ${w ? (w.active ? `<b style="color:var(--ok)">ضمان شغال — باقي ${w.daysLeft} يوم</b> (لحد ${fmtDate(w.end)})` : `<b style="color:var(--danger)">الضمان انتهى</b> (${fmtDate(w.end)})`) : 'مفيش ضمان مسجل على التذكرة دي'}</p></div>
+    <div class="btnrow" style="flex:0 0 auto">
+      <button class="btn small" data-action="open-job" data-id="${j.id}">التذكرة</button>
+      ${openClaim ? `<button class="btn small petrol" data-action="open-job" data-id="${openClaim.id}">مطالبة مفتوحة ${esc(openClaim.code)}</button>`
+        : w?.active ? `<button class="btn small petrol" data-action="warranty-claim" data-id="${j.id}">${icon('shield', 16)} استلام بالضمان</button>` : ''}
+    </div></div>`).join('')
+    : `<div class="empty"><b>مفيش نتيجة</b>${q.length >= 3 ? 'مفيش تذكرة متسلّمة مطابقة — راجع الكود أو الرقم.' : 'مفيش ضمانات شغالة دلوقتي. ابحث فوق برقم الإيصال أو الموبايل.'}</div>`}`;
+}
 function vMore() {
   if (moreSub === 'inventory') return vInventory();
   if (moreSub === 'reports') return vReports();
+  if (moreSub === 'warranty') return vWarranty();
   const usedBytes = estimateStorageBytes();
   const storageWarn = usedBytes > 2_500_000
     ? `<p class="notice warn" style="margin-top:12px">مساحة التخزين المحلية قربت من الحد (${(usedBytes / 1_048_576).toFixed(1)} ميجا من ~5 ميجا). صدّر نسخة احتياطية وامسح تذاكر/صور قديمة.</p>`
@@ -610,6 +713,7 @@ function vMore() {
   <div class="menu-list">
     <button data-action="goto" data-view="more" data-sub="inventory">${icon('box')}<span>المخزون<small>${db.inventory.filter(L.isLowStock).length ? `${db.inventory.filter(L.isLowStock).length} صنف منخفض · ` : ''}قيمة المخزون ${L.moneyCompact(L.stockValue(db.inventory))}</small></span></button>
     <button data-action="goto" data-view="more" data-sub="reports">${icon('chart')}<span>التقارير والربح الحقيقي<small>${can('reports') ? 'صافي ' + L.money(L.trueProfit(db).profit) : 'للمالك بس'}</small></span></button>
+    <button data-action="goto" data-view="more" data-sub="warranty">${icon('shield')}<span>فحص الضمان<small>برقم الإيصال أو IMEI أو الموبايل — واستلام مرتجع مربوط بالأصلية</small></span></button>
     <button data-action="open-request">${icon('plus')}<span>صفحة طلب صيانة «يبدأ من» العميل<small>${pendingRequests().length ? `${pendingRequests().length} طلب جديد مستني في الرئيسية` : 'العميل يبدأ الطلب قبل ما ييجي — محلي على نفس الجهاز دلوقتي'}</small></span></button>
     <button data-action="switch-user">${icon('users')}<span>تبديل المستخدم<small>الحالي: ${esc(me().name)} — الدخول برقم سري PIN</small></span></button>
     <button data-action="change-pin">${icon('lock')}<span>تغيير رقمي السري<small>للمستخدم الحالي — هيطلب الرقم الحالي الأول لو موجود</small></span></button>
@@ -631,10 +735,44 @@ function vMore() {
       <button class="btn small" data-action="export-csv" data-kind="expenses">CSV المصروفات</button>
     </div>
     <p style="color:var(--muted);font-size:.85rem">البيانات عايشة على الجهاز ده (localStorage). صدّر نسخة كل فترة واحفظها برّه الجهاز. رمز قفل أي جهاز مش بيطلع كنص صريح (مشفّر لنفس الجهاز بس)، وأرقام PIN للمستخدمين مش بتطلع في النسخة خالص — بعد الاستيراد كل مستخدم بيختار رقمه من جديد.</p>
+    <h4 style="margin:14px 0 6px">نسخ أمان دوّارة على الجهاز (آخر ${L.MAX_SNAPSHOTS})</h4>
+    <p style="color:var(--muted);font-size:.85rem;margin:0 0 8px">بتتحفظ تلقائيًا كل يوم وقبل أي استيراد أو مسح، ومن غير أرقام PIN. دي حماية من غلطة على نفس الجهاز — ملف JSON برّه الجهاز لسه مهم.</p>
+    ${loadSnapshots().length ? loadSnapshots().map(sn => `<div class="itemrow"><div class="grow">
+        <h3>${esc(sn.label)}</h3><p>${fmtDate(sn.at)} · ${sn.jobs ?? (sn.data.jobs || []).length} تذكرة</p></div>
+      <div class="btnrow" style="flex:0 0 auto">
+        <button class="btn small petrol" data-action="snapshot-restore" data-id="${sn.id}">استرجاع</button>
+        <button class="btn small" data-action="snapshot-download" data-id="${sn.id}">تنزيل</button>
+        <button class="btn small danger" data-action="snapshot-delete" data-id="${sn.id}">حذف</button></div></div>`).join('')
+      : '<p style="color:var(--muted);margin:0 0 8px">لسه مفيش نسخ أمان محفوظة.</p>'}
+    <div class="btnrow" style="margin:8px 0 14px"><button class="btn small" data-action="snapshot-save">${icon('backup', 16)} حفظ نسخة أمان دلوقتي</button></div>
     <div class="btnrow">
       <button class="btn small petrol" data-action="start-clean">ابدأ بورشتك فاضية</button>
       <button class="btn small danger" data-action="reset-demo">رجوع لبيانات تجريبية جديدة</button>
     </div></div>
+  ${(() => { const editing = templateEditId ? templateById(templateEditId) : null; return `
+  <div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">قوالب الأعطال (سعر وضمان)</h3>
+    <p style="color:var(--muted);font-size:.85rem;margin:0 0 10px">القالب بيملأ الاستلام بسعر متفق مبدئيًا وضمان. سعر الموديل الأدق بيطبق، واللي مالوش سعر بيظهر «مش متسعّر» بدل رقم مخترع.</p>
+    ${(db.faultTemplates || []).length ? db.faultTemplates.map(t => `<div class="itemrow"><div class="grow">
+        <h3>${esc(t.name)} ${t.price == null && !(t.modelPrices || []).some(e => e.price != null) ? '<span class="chip danger">مش متسعّر</span>' : ''}</h3>
+        <p>أساسي: ${t.price == null ? 'مش متسعّر' : L.money(t.price)} · ضمان ${t.warrantyDays || 0} يوم${(t.modelPrices || []).length ? `<br>${t.modelPrices.map(e => `${esc(e.match)}: ${e.price == null ? 'مش متسعّر' : L.money(e.price)}`).join(' · ')}` : ''}${t.warrantyText ? `<br>${esc(t.warrantyText)}` : ''}</p></div>
+      <div class="btnrow" style="flex:0 0 auto"><button class="btn small" data-action="template-edit" data-id="${t.id}">تعديل</button>
+      <button class="btn small danger" data-action="template-delete" data-id="${t.id}">حذف</button></div></div>`).join('')
+      : '<div class="empty"><b>لسه مفيش قوالب</b>ضيف أول قالب تحت — مثال: تغيير شاشة بسعر لكل موديل وضمان 90 يوم.</div>'}
+    <form class="form" style="gap:10px;margin-top:12px"><h4 style="margin:0">${editing ? `تعديل قالب «${esc(editing.name)}»` : 'قالب جديد'}</h4>
+      <div class="cols"><div class="field"><label for="tpl-name">اسم العطل *</label>
+        <input id="tpl-name" type="text" value="${esc(editing?.name || '')}" placeholder="تغيير شاشة"></div>
+      <div class="field"><label for="tpl-price">السعر الأساسي (ج.م — فاضي = مش متسعّر)</label>
+        <input id="tpl-price" type="number" inputmode="numeric" min="0" value="${editing?.price ?? ''}" placeholder="سيبه فاضي لو السعر حسب الموديل بس"></div></div>
+      <div class="field"><label for="tpl-models">أسعار موديلات (سطر لكل موديل: الموديل = السعر)</label>
+        <textarea id="tpl-models" dir="ltr" style="text-align:end" placeholder="iPhone 11 = 2400&#10;Samsung A52 = 1800&#10;iPhone 12 =">${esc((editing?.modelPrices || []).map(e => `${e.match} = ${e.price ?? ''}`).join('\n'))}</textarea>
+        <p class="hint">الأدق بيطبق: «iPhone 11 Pro» ياخد سعر «iPhone 11» لو مالوش سعر خاص، وسطر من غير سعر = الموديل ده مش متسعّر.</p></div>
+      <div class="cols"><div class="field"><label for="tpl-warranty">الضمان (يوم)</label>
+        <input id="tpl-warranty" type="number" inputmode="numeric" min="0" value="${editing?.warrantyDays ?? 30}"></div>
+      <div class="field"><label for="tpl-warranty-text">نص الضمان للعميل (اختياري)</label>
+        <input id="tpl-warranty-text" type="text" value="${esc(editing?.warrantyText || '')}" placeholder="بشرط عدم الكسر أو السوائل"></div></div>
+      <div class="btnrow"><button class="btn small petrol" data-action="template-save">${editing ? 'حفظ التعديل' : 'إضافة القالب'}</button>
+      ${editing ? '<button class="btn small" data-action="template-cancel">إلغاء التعديل</button>' : ''}</div>
+    </form></div>`; })()}
   <div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">بيانات الورشة</h3>
     <form class="form" style="gap:10px">
       <div class="field"><label for="shop-name">اسم الورشة (بيظهر في رسائل واتساب)</label><input id="shop-name" type="text" value="${esc(db.shop.name)}"></div>
@@ -658,6 +796,7 @@ function vMore() {
       </ol>
     </details>
   </div>
+  <p style="text-align:center;color:var(--muted);font-size:.85rem;margin-top:14px">صَلِّحها — إصدار ${APP_VERSION} · البيانات محلية على جهازك</p>
   <p class="notice info" style="margin-top:12px"><b>جاهز يبقى أونلاين:</b> كل البيانات في كائن واحد وكل تعديل بيعدي على نقطة حفظ واحدة، وكل تذكرة ليها توكن تتبع/موافقة. الخطوة الجاية عند الرفع: سيرفر + قاعدة بيانات + حسابات حقيقية + إشعارات — التفاصيل في ملف الشرح.</p>`;
 }
 
@@ -869,8 +1008,13 @@ document.addEventListener('click', async e => {
       if (job.status === 'received') job.status = 'diagnosing';
       save(); openJobSheet(id); render(); toast('اتسجل التشخيص — دلوقتي تقدر تبعت عرض السعر'); break; }
     case 'record-payment': {
+      const transferRef = ($('#pay-transfer')?.value || '').trim();
+      if (transferRef) {
+        const dup = L.findDuplicateTransfer(db, transferRef, { excludeRequestId: el.dataset.req });
+        if (dup.length && !confirm(`تنبيه: رقم العملية «${transferRef}» اتسجل قبل كده (${dup.map(x => `${L.money(x.amount)}${x.code ? ' على تذكرة ' + x.code : ' في بيعة إكسسوار'}`).join('، ')}). تسجّل الدفعة دي برضه؟ دوس «موافق» بس لو متأكد إنه تحويل جديد.`)) break;
+      }
       const r = L.recordPayment(job, { amount: $('#pay-amount')?.value, method: $('#pay-method')?.value || 'cash',
-        requestId: el.dataset.req, by: me().name });
+        requestId: el.dataset.req, by: me().name, transferRef });
       if (!r.ok) { toast(r.error); break; }
       save(); openJobSheet(id); render();
       toast(r.duplicate ? 'الدفعة دي مسجلة أصلًا — ما اتسجلتش مرتين' : `اتسجلت دفعة ${L.money(r.payment.amount)} — إجمالي المدفوع ${L.money(r.paid)}`);
@@ -925,6 +1069,10 @@ document.addEventListener('click', async e => {
     case 'send-quote': {
       const gate = L.canSendQuote(job);
       if (!gate.ok) { toast(gate.error); $('#diagnosis-note')?.focus(); break; }
+      if (job.priceQuote && !job.priceQuote.priced
+        && !confirm(`التذكرة دي «مش متسعّرة» من قالب «${job.priceQuote.faultType}». تبعت عرض سعر بالإجمالي الحالي ${L.money(L.jobTotals(job).total)}؟ اتأكد إن القطع والمصنعية مظبوطين الأول.`)) break;
+      if (L.jobTotals(job).total <= 0
+        && !confirm('إجمالي التذكرة صفر — عرض السعر هيوصل للعميل بصفر. تبعته برضه؟')) break;
       job.quoteState = 'pending'; job.token = L.makeToken();
       if (job.status === 'diagnosing' || job.status === 'received') setStatus(job, 'waiting_approval', 'اتبعت عرض سعر للعميل');
       job.history.push({ at: nowISO(), text: 'اتعمل رابط موافقة على السعر (توكن جديد)' }); save();
@@ -946,11 +1094,8 @@ document.addEventListener('click', async e => {
     case 'warranty-claim': {
       const open = L.findOpenWarrantyClaim(db.jobs, job.id);
       if (open) { openJobSheet(open.id); render(); toast('فيه مطالبة ضمان مفتوحة أصلًا: ' + open.code); break; }
-      const claim = { ...structuredClone(job), id: L.uid('job'), warrantyOf: job.id, code: L.uniqueTrackingCode(db.jobs.map(j => j.code)), token: L.makeToken(), status: 'received',
-        issue: `مطالبة ضمان على: ${job.issue}`, parts: [], labor: 0, paid: 0, payments: [], discount: 0, quoteState: 'approved',
-        diagnosis: { note: `مطالبة ضمان على نفس العطل — التشخيص الأصلي: ${L.diagnosisNote(job) || job.issue}`, by: me().name, at: nowISO() },
-        lockCipher: null, signature: null, photos: [], timerSec: 0, timerStartedAt: null, createdAt: nowISO(), readyAt: null, deliveredAt: null, requestId: L.uid('req'),
-        history: [{ at: nowISO(), text: `مطالبة ضمان مرتبطة بالتذكرة ${job.code}` }] };
+      const claim = L.makeWarrantyClaim(job, { code: L.uniqueTrackingCode(db.jobs.map(j => j.code)),
+        token: L.makeToken(), by: me().name }); // مربوطة بالأصلية + أولوية مستعجل + من غير تكلفة على العميل
       db.jobs.unshift(claim); save(); openJobSheet(claim.id); render(); toast('اتفتحت مطالبة ضمان ' + claim.code); break; }
     case 'delete-job': if (confirm(`حذف تذكرة ${job.code} نهائيًا؟`)) { if (job.status !== 'delivered') L.restoreJobParts(db.inventory, job); db.jobs = db.jobs.filter(j => j.id !== id); save(); sheet = null; render(); } break;
     case 'intake-next':
@@ -977,13 +1122,19 @@ document.addEventListener('click', async e => {
     case 'cart-remove': cart.splice(Number(el.dataset.i), 1); render(); break;
     case 'checkout': {
       if (!cart.length || checkingOut) break; // دوسة مزدوجة ما تعملش بيعتين ولا خصم مخزون مرتين
+      const posTransferRef = ($('#pos-transfer')?.value || '').trim();
+      if (posTransferRef) {
+        const dup = L.findDuplicateTransfer(db, posTransferRef, { excludeRequestId: checkoutRequestId });
+        if (dup.length && !confirm(`تنبيه: رقم العملية «${posTransferRef}» اتسجل قبل كده (${dup.map(x => `${L.money(x.amount)}${x.code ? ' على تذكرة ' + x.code : ' في بيعة إكسسوار'}`).join('، ')}). تكمّل البيع برضه؟`)) break;
+      }
       checkingOut = true;
       try {
       // خصم ذرّي مجمّع: لو أي صنف ناقص ما بيخصمش حاجة، والسلة تتظبط للمراجعة بدل ما المخزون يروح بالسالب
       if (!L.deductStock(db.inventory, cart).ok) {
         cart = cart.map(c => ({ ...c, qty: Math.min(c.qty, (db.inventory.find(i => i.id === c.itemId) || {}).qty || 0) })).filter(c => c.qty > 0);
         render(); toast('كمية في السلة كانت أكبر من المتاح — اتظبطت، راجعها وكمّل'); break; }
-      const sale = { id: L.uid('sale'), requestId: checkoutRequestId, at: nowISO(), payMethod: posPayMethod, items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0) };
+      const sale = { id: L.uid('sale'), requestId: checkoutRequestId, at: nowISO(), payMethod: posPayMethod, items: cart, total: cart.reduce((s, c) => s + c.price * c.qty, 0),
+        ...(posTransferRef ? { transferRef: posTransferRef.slice(0, 60) } : {}) };
       const { added } = L.addSaleOnce(db.sales, sale);
       cart = []; checkoutRequestId = L.uid('sale'); save(); render();
       toast(added ? 'اتسجل البيع واتخصم من المخزون' : 'البيعة دي مسجلة أصلًا — ما اتسجلتش مرتين'); break;
@@ -1050,9 +1201,51 @@ document.addEventListener('click', async e => {
         ]), 'text/csv;charset=utf-8');
       }
       toast('نزل ملف CSV'); break; }
-    case 'start-clean': if (confirm('مسح التذاكر والمبيعات والمصروفات التجريبية والبدء بورشتك فاضية؟ (بيانات الورشة والمستخدمين والمخزون بتفضل موجودة)')) {
+    case 'template-save': {
+      const parsed = L.parseModelPrices($('#tpl-models')?.value || '');
+      if (!parsed.ok) { toast(parsed.error); break; }
+      const v = L.validateFaultTemplate({ name: $('#tpl-name')?.value, price: $('#tpl-price')?.value,
+        warrantyDays: $('#tpl-warranty')?.value, warrantyText: $('#tpl-warranty-text')?.value,
+        modelPrices: parsed.value });
+      if (!v.ok) { toast(v.error); break; }
+      db.faultTemplates = db.faultTemplates || [];
+      const dupName = db.faultTemplates.find(t => t.id !== templateEditId
+        && L.normText(t.name) === L.normText(v.value.name));
+      if (dupName) { toast(`فيه قالب بنفس الاسم «${dupName.name}» — عدّله بدل ما تكرره`); break; }
+      if (templateEditId && templateById(templateEditId)) Object.assign(templateById(templateEditId), v.value);
+      else db.faultTemplates.push({ id: L.uid('tpl'), ...v.value });
+      templateEditId = null; save(); render();
+      toast(v.value.price == null && !v.value.modelPrices.some(e => e.price != null)
+        ? `اتحفظ قالب «${v.value.name}» — ومتعلّم «مش متسعّر» لحد ما تحط له سعر`
+        : `اتحفظ قالب «${v.value.name}»`); break; }
+    case 'template-edit': templateEditId = id; render();
+      setTimeout(() => $('#tpl-name')?.focus(), 20); break;
+    case 'template-cancel': templateEditId = null; render(); break;
+    case 'template-delete': { const t = templateById(id);
+      if (t && confirm(`حذف قالب «${t.name}»؟ التذاكر اللي استخدمته هتفضل زي ما هي.`)) {
+        db.faultTemplates = db.faultTemplates.filter(x => x.id !== id);
+        if (templateEditId === id) templateEditId = null;
+        save(); render(); toast('اتحذف القالب'); } break; }
+    case 'snapshot-save': saveSnapshot('نسخة أمان يدوية'); render(); break;
+    case 'snapshot-restore': { const sn = loadSnapshots().find(x => x.id === id); if (!sn) break;
+      if (!confirm(`استرجاع نسخة «${sn.label}» (${fmtDate(sn.at)}، ${sn.jobs ?? ''} تذكرة)؟ البيانات الحالية هتتستبدل، وهنحفظ نسخة أمان من الحالية الأول.`)) break;
+      saveSnapshot('قبل استرجاع نسخة أمان', { quiet: true });
+      db = normalizeDb({ ...structuredClone(sn.data), users: db.users }); // PIN الحالي ما بيستبدلش من نسخة
+      cart = []; sheet = null; save(); render(); toast('اتسترجعت نسخة الأمان'); break; }
+    case 'snapshot-download': { const sn = loadSnapshots().find(x => x.id === id); if (!sn) break;
+      downloadTextFile(`salihha-backup-${String(sn.at).slice(0, 10)}.json`,
+        JSON.stringify({ app: 'salihha', version: 1, exportedAt: sn.at, data: sn.data }, null, 2), 'application/json');
+      toast('نزلت نسخة الأمان كملف'); break; }
+    case 'snapshot-delete': { const sn = loadSnapshots().find(x => x.id === id); if (!sn) break;
+      if (confirm(`حذف نسخة الأمان «${sn.label}» نهائيًا؟`)) {
+        try { localStorage.setItem(SNAP_KEY, JSON.stringify(loadSnapshots().filter(x => x.id !== id))); } catch {}
+        render(); toast('اتحذفت نسخة الأمان'); } break; }
+    case 'start-clean': if (confirm('مسح التذاكر والمبيعات والمصروفات التجريبية والبدء بورشتك فاضية؟ (بيانات الورشة والمستخدمين والمخزون وقوالب الأعطال بتفضل، وهنحفظ نسخة أمان قبل المسح)')) {
+      saveSnapshot('قبل البدء بورشة فاضية', { quiet: true });
       db.jobs = []; db.sales = []; db.expenses = []; db.intakeRequests = []; cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); toast('جاهز! ابدأ باستلام أول جهاز'); } break;
-    case 'reset-demo': if (confirm('هنمسح البيانات الحالية ونرجع لبيانات تجريبية. متأكد؟')) { db = seed(); cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); } break;
+    case 'reset-demo': if (confirm('هنمسح البيانات الحالية ونرجع لبيانات تجريبية (هنحفظ نسخة أمان من الحالية الأول). متأكد؟')) {
+      saveSnapshot('قبل الرجوع لبيانات تجريبية', { quiet: true });
+      db = seed(); cart = []; save(); sheet = null; view = 'home'; moreSub = null; render(); } break;
   }
 });
 
@@ -1061,10 +1254,16 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (el.hasAttribute('data-search')) { jobsQuery = el.value; jobsLimit = 50;
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; render(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 150); }
+  if (el.hasAttribute('data-warranty-search')) { warrantyQuery = el.value;
+    clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; render();
+      const q = $('#wq'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 150); }
   if (el.hasAttribute('data-quick-search')) { searchQuery = el.value;
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; openSearchSheet(); render(); const q = $('#quick-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 120); }
   if (el.dataset.draft && draft) {
     draft[el.dataset.draft] = el.value;
+    if (['brand', 'model', 'faultTemplateId'].includes(el.dataset.draft)) {
+      const pv = $('#tpl-preview'); if (pv) pv.innerHTML = templatePreviewHtml(draft);
+    }
     if (el.dataset.draft === 'phone') {
       const hint = $('#phone-hint');
       if (hint) hint.textContent = el.value && !L.isValidPhoneEG(el.value) ? 'الرقم شكله مش مصري صحيح — راجعه' : 'هنبعت عليه حالة الجهاز وعرض السعر';
@@ -1100,8 +1299,10 @@ document.addEventListener('change', e => {
       try {
         const obj = JSON.parse(txt), v = L.validateBackup(obj);
         if (!v.ok) { toast(v.error); return; }
-        if (!confirm(`استيراد نسخة فيها ${v.jobs} تذكرة و${v.items} صنف؟ البيانات الحالية هتتستبدل.`)) return;
-        db = normalizeDb({ ...obj.data, users: db.users }); save(); render(); toast('اتستوردت النسخة بنجاح'); // بيانات الدخول ما بتستوردش من ملف
+        if (!confirm(`استيراد نسخة فيها ${v.jobs} تذكرة و${v.items} صنف؟ البيانات الحالية هتتستبدل، وهنحفظ نسخة أمان منها الأول تقدر ترجع لها من «المزيد».`)) return;
+        if (!saveSnapshot('قبل استيراد نسخة', { quiet: true })
+          && !confirm('مش قادر أحفظ نسخة أمان من البيانات الحالية (التخزين مليان). تكمّل الاستيراد من غير نسخة أمان؟')) return;
+        db = normalizeDb({ ...obj.data, users: db.users }); save(); render(); toast('اتستوردت النسخة بنجاح — ونسخة الأمان قبلها في «المزيد»'); // بيانات الدخول ما بتستوردش من ملف
       } catch { toast('الملف مش JSON صالح'); }
     });
   }
