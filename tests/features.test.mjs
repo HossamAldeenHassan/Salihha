@@ -148,3 +148,48 @@ test('seed: قوالب ومدين ومتأخر جاهزين للعرض وأرق�
   assert.ok(na.debtors.length >= 1); assert.ok(na.late.length >= 1); assert.ok(na.readyStale.length >= 1);
   for (const j of db.jobs) assert.equal(j.phone, '01000000000');
 });
+
+test('1.3.0 درجات قطعة: اختيار العميل يتسجل بسعره وضمانه، وبلا سعر = مش متسعّرة', () => {
+  const parsed = L.parseGrades('أصلي = 3200 = 180\nمجدّد = 2400 =\nتجاري = = 30');
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.value[1], { name: 'مجدّد', price: 2400, warrantyDays: null });
+  assert.equal(parsed.value[2].price, null);
+  const v = L.validateFaultTemplate({ name: 'تغيير شاشة', price: 2000, warrantyDays: 90, grades: parsed.value });
+  assert.equal(v.ok, true);
+  assert.equal(L.validateFaultTemplate({ name: 'شاشة', grades: [{ name: 'أصلي', price: 1 }, { name: 'أصلي', price: 2 }] }).ok, false);
+  const tpl = { id: 'tpl_g', ...v.value };
+  const j = { brand: 'iPhone', model: '11', history: [] };
+  const q = L.applyTemplate(j, tpl, new Date(), { grade: 'أصلي' });
+  assert.equal(q.grade, 'أصلي'); assert.equal(q.amount, 3200); assert.equal(q.source, 'grade');
+  assert.equal(j.warrantyDays, 180); // ضمان الدرجة يقدّم على ضمان القالب
+  assert.match(j.history[0].text, /درجة «أصلي» اختارها العميل/);
+  const j2 = { brand: 'iPhone', model: '11', history: [] };
+  const q2 = L.applyTemplate(j2, tpl, new Date(), { grade: 'تجاري' });
+  assert.equal(q2.priced, false); assert.equal(q2.amount, null); // ما رجعش لسعر القالب في صمت
+  assert.equal(j2.warrantyDays, 30);
+  const j3 = { brand: 'iPhone', model: '11', history: [] };
+  assert.equal(L.applyTemplate(j3, tpl).amount, 2000); // من غير درجة: سعر القالب زي ما كان
+  assert.equal(L.validateBackup({ app: 'salihha', data: { jobs: [], inventory: [], faultTemplates: [tpl] } }).ok, true);
+  const badGrade = structuredClone(tpl); badGrade.grades = [{ name: 'أصلي', price: -5 }];
+  assert.equal(L.validateBackup({ app: 'salihha', data: { jobs: [], inventory: [], faultTemplates: [badGrade] } }).ok, false);
+});
+
+test('1.3.0 أدلة الاستلام ورسالة حالة واتساب من مرحلة التذكرة', () => {
+  const full = { checklist: Object.fromEntries(L.CHECKLIST.map((_, i) => [i, true])),
+    photos: ['data:image/jpeg;base64,x'], signature: 'data:image/png;base64,y', conditionNotes: 'خدش في الضهر' };
+  const ev = L.intakeEvidence(full);
+  assert.equal(ev.complete, true); assert.equal(ev.missing.length, 0); assert.equal(ev.photos, 1);
+  const ev2 = L.intakeEvidence({ checklist: { 0: true }, photos: [], signature: null });
+  assert.equal(ev2.complete, false);
+  assert.ok(ev2.missing.some(m => m.includes('صور')) && ev2.missing.some(m => m.includes('توقيع')));
+  const job = { customerName: 'عميل تجريبي', phone: '01000000000', brand: 'Samsung', model: 'A52',
+    code: 'SH-ABC234', status: 'waiting_parts', parts: [], labor: 0, discount: 0, paid: 0,
+    internalNotes: 'ملاحظة داخلية سرية',
+    priceQuote: { faultType: 'تغيير شاشة', grade: 'مجدّد', priced: true, amount: 2400, warrantyDays: 90 } };
+  const msg = L.waStatusMessage(job, 'ورشة تجريبية');
+  assert.match(msg, /مستني قطعة الغيار/); assert.match(msg, /درجة «مجدّد»/); assert.match(msg, /SH-ABC234/);
+  assert.equal(msg.includes('سرية'), false); // ملاحظات داخلية ما تطلعش للعميل
+  assert.match(L.waStatusMessage({ ...job, status: 'ready' }, 'ورشة'), /جاهز للاستلام/);
+  assert.match(L.waStatusMessage({ ...job, status: 'diagnosing' }, 'ورشة'), /قيد الفحص/);
+  assert.equal(L.waLink(job.phone, msg), '#demo-phone'); // رقم تجريبي: واتساب معطل
+});

@@ -175,7 +175,8 @@ export function seed() {
   const faultTemplates = [
     { id: 'tpl_screen', name: 'تغيير شاشة', price: null, warrantyDays: 90,
       warrantyText: 'الضمان على الشاشة واللمس بشرط عدم الكسر أو السوائل.',
-      modelPrices: [{ match: 'iPhone 11', price: 2400 }, { match: 'Samsung A52', price: 1800 }, { match: 'iPhone 12', price: null }] },
+      modelPrices: [{ match: 'iPhone 11', price: 2400 }, { match: 'Samsung A52', price: 1800 }, { match: 'iPhone 12', price: null }],
+      grades: [{ name: 'أصلي', price: 3200, warrantyDays: 180 }, { name: 'مجدّد', price: 2400, warrantyDays: 90 }, { name: 'تجاري', price: 1500, warrantyDays: 30 }] },
     { id: 'tpl_battery', name: 'تغيير بطارية', price: 700, warrantyDays: 30,
       warrantyText: 'ضمان البطارية على عيوب الصناعة، مش الانتفاخ الناتج عن شاحن تالف.',
       modelPrices: [{ match: 'iPhone 12', price: 1200 }] },

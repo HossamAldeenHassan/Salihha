@@ -7,7 +7,7 @@ import { seed } from './seed.js';
 import { createLock } from './lock.js';
 
 const DB_KEY = 'salihha_v1', KEY_KEY = 'salihha_device_key', USER_KEY = 'salihha_user', THEME_KEY = 'salihha_theme', SNAP_KEY = 'salihha_snapshots';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const { encryptLock, decryptLock } = createLock(KEY_KEY);
 let theme = 'light';
 try { theme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch {}
@@ -288,16 +288,25 @@ const liveTimer = j => j.timerSec + (j.timerStartedAt ? Math.floor((Date.now() -
 
 /* ---------------- Intake (استلام في دقيقتين) ---------------- */
 function newDraft() {
-  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', payMethod: 'cash', transferRef: '', faultTemplateId: '', promisedAt: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
+  return { requestId: L.uid('req'), customerName: '', phone: '', brand: '', model: '', imei: '', issue: '', accessories: 'بدون إكسسوار', lock: '', priority: 'normal', techId: me().id, paid: '', payMethod: 'cash', transferRef: '', faultTemplateId: '', gradeName: '', promisedAt: '', checklist: {}, photos: [], signature: null, conditionNotes: '' };
 }
 const templateById = id => (db.faultTemplates || []).find(t => t.id === id) || null;
 function templatePreviewHtml(d) {
   const tpl = templateById(d.faultTemplateId);
   if (!tpl) return '';
+  const grades = L.templateGrades(tpl);
+  const grade = L.resolveGrade(tpl, d.gradeName);
+  const gradeSelect = grades.length ? `<div class="field" style="margin-top:10px"><label for="f-grade">درجة القطعة (العميل بيختار وتتسجل على التذكرة)</label>
+    <select id="f-grade" data-draft="gradeName"><option value="">من غير درجة محددة — سعر القالب/الموديل</option>
+    ${grades.map(g => `<option value="${esc(g.name)}" ${grade && grade.name === g.name ? 'selected' : ''}>${esc(g.name)} — ${g.price == null ? 'مش متسعّرة' : L.money(g.price)} · ضمان ${g.warrantyDays ?? tpl.warrantyDays ?? 0} يوم</option>`).join('')}</select>
+    <p class="hint">سعر الدرجة وضمانها بيقدّموا على سعر القالب، والدرجة اللي بلا سعر بتظهر «مش متسعّرة» بدل رقم مخترع.</p></div>` : '';
+  if (grade) return gradeSelect + (grade.price == null
+    ? `<p class="notice warn" style="margin:8px 0 0"><b>مش متسعّرة:</b> درجة «${esc(grade.name)}» من قالب «${esc(tpl.name)}» مالها سعر — ما تقولش رقم للعميل، السعر بعد التشخيص وموافقته. ضمان الدرجة ${grade.warrantyDays ?? tpl.warrantyDays ?? 0} يوم.</p>`
+    : `<p class="notice ok" style="margin:8px 0 0">درجة «${esc(grade.name)}» من قالب «${esc(tpl.name)}»: <b class="num">${L.money(grade.price)}</b> · ضمان ${grade.warrantyDays ?? tpl.warrantyDays ?? 0} يوم${tpl.warrantyText ? ` — ${esc(tpl.warrantyText)}` : ''}<br>اختيار العميل هيتسجل على التذكرة، وده سعر متفق مبدئيًا؛ إجمالي التذكرة بيتحسب من القطع والمصنعية.</p>`);
   const r = L.resolveTemplatePrice(tpl, d.brand, d.model);
-  return r.priced
+  return gradeSelect + (r.priced
     ? `<p class="notice ok" style="margin:8px 0 0">سعر قالب «${esc(tpl.name)}»${r.source === 'model' ? ` لموديل ${esc(r.matched)}` : ''}: <b class="num">${L.money(r.amount)}</b> · ضمان ${tpl.warrantyDays || 0} يوم${tpl.warrantyText ? ` — ${esc(tpl.warrantyText)}` : ''}<br>ده سعر متفق مبدئيًا؛ إجمالي التذكرة بيتحسب من القطع والمصنعية.</p>`
-    : `<p class="notice warn" style="margin:8px 0 0"><b>مش متسعّر:</b> قالب «${esc(tpl.name)}» مالوش سعر${d.model ? ` لموديل ${esc(d.brand)} ${esc(d.model)}` : ' للموديل ده'} — ما تقولش رقم للعميل، السعر بعد التشخيص وموافقته. ضمان القالب ${tpl.warrantyDays || 0} يوم.</p>`;
+    : `<p class="notice warn" style="margin:8px 0 0"><b>مش متسعّر:</b> قالب «${esc(tpl.name)}» مالوش سعر${d.model ? ` لموديل ${esc(d.brand)} ${esc(d.model)}` : ' للموديل ده'} — ما تقولش رقم للعميل، السعر بعد التشخيص وموافقته. ضمان القالب ${tpl.warrantyDays || 0} يوم.</p>`);
 }
 function vIntake() {
   if (!draft) draft = newDraft();
@@ -385,7 +394,7 @@ async function submitIntake() {
     history: [{ at: nowISO(), text: `تم استلام الجهاز بواسطة ${me().name}` }],
   };
   const tpl = templateById(d.faultTemplateId);
-  if (tpl) L.applyTemplate(job, tpl); // سعر متفق مبدئيًا + ضمان القالب، من غير ما يلمس إجمالي القطع/المصنعية
+  if (tpl) L.applyTemplate(job, tpl, new Date(), { grade: d.gradeName || '' }); // سعر متفق مبدئيًا + ضمان القالب، من غير ما يلمس إجمالي القطع/المصنعية
   if (nonNeg(d.paid) > 0) L.recordPayment(job, { amount: nonNeg(d.paid), method: d.payMethod || 'cash',
     requestId: d.requestId + ':deposit', note: 'عربون عند الاستلام', by: me().name, transferRef: d.transferRef || '' });
   const { added, job: saved } = L.addJobOnce(db.jobs, job); // نفس المسودة مرتين = تذكرة واحدة وعربون واحد
@@ -415,8 +424,6 @@ function openJobSheet(id, justCreated = false) {
   captureFocus();
   const t = L.jobTotals(j), w = L.warrantyState(j);
   const flow = L.STATUSES.filter(s => s.id !== 'cancelled');
-  const checked = L.CHECKLIST.filter((_, i) => j.checklist?.[i]);
-  const unchecked = L.CHECKLIST.filter((_, i) => !j.checklist?.[i]);
   const postOk = L.CHECKLIST.filter((_, i) => j.postChecklist?.[i] === 'ok').length;
   const postIssue = L.CHECKLIST.filter((_, i) => j.postChecklist?.[i] === 'issue').length;
   sheet = `<div class="sheet-wrap" data-action="sheet-bg"><section class="sheet" role="dialog" aria-modal="true" aria-label="تفاصيل التذكرة ${j.code}">
@@ -440,10 +447,16 @@ function openJobSheet(id, justCreated = false) {
       ${j.conditionNotes ? `<dt>حالة الجهاز</dt><dd>${esc(j.conditionNotes)}</dd>` : ''}
       ${w ? `<dt>الضمان</dt><dd>${w.active ? `شغال — باقي ${w.daysLeft} يوم` : 'انتهى'} (لحد ${fmtDate(w.end)})</dd>` : ''}
     </dl>
-    ${j.photos?.length ? `<div class="photos" style="margin-top:12px">${j.photos.map((p, i) => `<div class="photo"><img loading="lazy" decoding="async" src="${p}" alt="صورة حالة الجهاز ${i + 1}"></div>`).join('')}</div>` : ''}
-    ${checked.length || unchecked.length ? `<p style="margin:12px 0 0;font-size:.9rem"><b>فحص الاستلام:</b> شغال: ${checked.join('، ') || '—'}<br><span style="color:var(--danger)"><b>مش شغال/مش متأكد:</b> ${unchecked.join('، ') || '—'}</span></p>` : ''}
-    ${j.signature ? `<p style="margin:10px 0 4px"><b>توقيع العميل:</b></p><img loading="lazy" decoding="async" src="${j.signature}" alt="توقيع العميل" style="max-width:260px;background:#fff;border:1px solid var(--border);border-radius:12px">` : ''}
     </div>
+
+    ${(() => { const ev = L.intakeEvidence(j); return `<div class="card" style="margin-bottom:12px">
+      <h3 style="margin:0 0 6px">أدلة الاستلام ${ev.complete ? '<span class="chip ok">كاملة</span>' : '<span class="chip warn">ناقصة</span>'}</h3>
+      <p style="margin:0 0 10px;color:var(--muted);font-size:.88rem">فحص ${ev.checkedCount}/${ev.total} · صور ${ev.photos} · توقيع ${ev.hasSignature ? 'موجود' : 'مش موجود'}${ev.missing.length ? ` — الناقص: ${ev.missing.join('، ')}` : ' — دي اللي بتقفل نزاع حالة الجهاز عند الاستلام.'}</p>
+      <p style="margin:0;font-size:.9rem"><b>شغال عند الاستلام:</b> ${ev.checked.join('، ') || '—'}<br><span style="color:var(--danger)"><b>مش شغال/مش متأكد:</b> ${ev.unchecked.join('، ') || '—'}</span></p>
+      ${ev.conditionNotes ? `<p style="margin:10px 0 0"><b>ملاحظات الحالة:</b> ${esc(ev.conditionNotes)}</p>` : ''}
+      ${j.photos?.length ? `<div class="photos" style="margin-top:12px">${j.photos.map((p, i) => `<div class="photo"><img loading="lazy" decoding="async" src="${p}" alt="صورة حالة الجهاز ${i + 1}"></div>`).join('')}</div>` : '<p style="margin:10px 0 0;color:var(--muted)">مفيش صور حالة متسجلة على التذكرة دي.</p>'}
+      ${j.signature ? `<p style="margin:12px 0 4px"><b>توقيع العميل على الاستلام والشروط:</b></p><img loading="lazy" decoding="async" src="${j.signature}" alt="توقيع العميل" style="max-width:260px;background:#fff;border:1px solid var(--border);border-radius:12px">` : '<p style="margin:10px 0 0;color:var(--muted)">مفيش توقيع عميل متسجل على التذكرة دي.</p>'}
+    </div>`; })()}
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">حالة الجهاز</h3>
       <div class="filterchips" style="margin:0">${flow.map(s => `<button data-action="set-status" data-id="${j.id}" data-status="${s.id}" aria-pressed="${j.status === s.id}">${s.short}</button>`).join('')}</div>
@@ -467,8 +480,8 @@ function openJobSheet(id, justCreated = false) {
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">التكلفة والموافقة</h3>
       ${j.priceQuote ? (j.priceQuote.priced
-        ? `<p class="notice ok" style="margin:0 0 10px">${j.priceQuote.source === 'warranty' ? 'إصلاح ضمان — من غير تكلفة على العميل على نفس العطل.' : `سعر قالب «${esc(j.priceQuote.faultType)}» المتفق مبدئيًا${j.priceQuote.source === 'model' ? ` لموديل ${esc(j.priceQuote.matched)}` : ''}: <b class="num">${L.money(j.priceQuote.amount)}</b>`} · ضمان ${j.priceQuote.warrantyDays || 0} يوم${j.priceQuote.warrantyText ? `<br>${esc(j.priceQuote.warrantyText)}` : ''}</p>`
-        : `<p class="notice warn" style="margin:0 0 10px"><b>مش متسعّر:</b> قالب «${esc(j.priceQuote.faultType)}» مالوش سعر للموديل ده — السعر النهائي بعد التشخيص وموافقة العميل، وما تبعتش عرض سعر برقم مخترع.</p>`) : ''}
+        ? `<p class="notice ok" style="margin:0 0 10px">${j.priceQuote.source === 'warranty' ? 'إصلاح ضمان — من غير تكلفة على العميل على نفس العطل.' : `سعر قالب «${esc(j.priceQuote.faultType)}»${j.priceQuote.grade ? ` بدرجة «${esc(j.priceQuote.grade)}» اختارها العميل` : ''} المتفق مبدئيًا${j.priceQuote.source === 'model' ? ` لموديل ${esc(j.priceQuote.matched)}` : ''}: <b class="num">${L.money(j.priceQuote.amount)}</b>`} · ضمان ${j.priceQuote.warrantyDays || 0} يوم${j.priceQuote.warrantyText ? `<br>${esc(j.priceQuote.warrantyText)}` : ''}</p>`
+        : `<p class="notice warn" style="margin:0 0 10px"><b>مش متسعّر:</b> قالب «${esc(j.priceQuote.faultType)}»${j.priceQuote.grade ? ` بدرجة «${esc(j.priceQuote.grade)}»` : ''} مالوش سعر للموديل ده — السعر النهائي بعد التشخيص وموافقة العميل، وما تبعتش عرض سعر برقم مخترع.</p>`) : ''}
       ${j.parts.length ? j.parts.map((p, i) => `<div class="cartline"><span>${esc(p.name)} × ${p.qty}</span><span class="num">${L.money(p.price * p.qty)}
         <button class="linkbtn" data-action="remove-part" data-id="${j.id}" data-i="${i}" aria-label="حذف القطعة">حذف</button></span></div>`).join('') : '<p style="color:var(--muted);margin:0 0 8px">لسه مفيش قطع مضافة.</p>'}
       <div class="form" style="gap:10px;margin-top:10px">
@@ -546,6 +559,9 @@ function openJobSheet(id, justCreated = false) {
       </div></div>`; })()}
 
     <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 10px">رسائل واتساب جاهزة (إرسال يدوي)</h3>
+      <p style="margin:0 0 10px;color:var(--muted);font-size:.88rem">رسالة الحالة بتتبنى من مرحلة التذكرة دلوقتي («${esc(L.statusOf(j.status).label)}») — راجعها هنا الأول، والزر بيفتح واتساب بيها مكتوبة وإنت اللي بتدوس إرسال.</p>
+      <p class="notice info" style="margin:0 0 10px;white-space:pre-wrap">${esc(L.waStatusMessage(j, db.shop.name))}</p>
+      <div class="btnrow" style="margin-bottom:10px"><a class="btn small wa" target="_blank" rel="noopener noreferrer" aria-disabled="${L.isDemoPhone(j.phone)}" title="${L.isDemoPhone(j.phone) ? 'رقم تجريبي — واتساب معطل' : 'واتساب'}" href="${L.waLink(j.phone, L.waStatusMessage(j, db.shop.name))}">إرسال رسالة الحالة دلوقتي</a></div>
       <div class="btnrow">${[['received', 'استلام'], ['quote', 'عرض سعر'], ['ready', 'جاهز'], ['forgotten', 'تذكير منسي']].map(([k, label]) =>
         `<a class="btn small wa" target="_blank" rel="noopener noreferrer" aria-disabled="${L.isDemoPhone(j.phone)}" title="${L.isDemoPhone(j.phone) ? 'رقم تجريبي — واتساب معطل' : 'واتساب'}" href="${L.waLink(j.phone, L.waTemplate(k, j, db.shop.name))}">${label}</a>`).join('')}</div>
       <p class="hint" style="color:var(--muted);font-size:.82rem">الزر بيفتح واتساب بالرسالة مكتوبة — إنت اللي بتدوس إرسال. مفيش إرسال تلقائي ولا تكلفة API.</p></div>
@@ -754,7 +770,7 @@ function vMore() {
     <p style="color:var(--muted);font-size:.85rem;margin:0 0 10px">القالب بيملأ الاستلام بسعر متفق مبدئيًا وضمان. سعر الموديل الأدق بيطبق، واللي مالوش سعر بيظهر «مش متسعّر» بدل رقم مخترع.</p>
     ${(db.faultTemplates || []).length ? db.faultTemplates.map(t => `<div class="itemrow"><div class="grow">
         <h3>${esc(t.name)} ${t.price == null && !(t.modelPrices || []).some(e => e.price != null) ? '<span class="chip danger">مش متسعّر</span>' : ''}</h3>
-        <p>أساسي: ${t.price == null ? 'مش متسعّر' : L.money(t.price)} · ضمان ${t.warrantyDays || 0} يوم${(t.modelPrices || []).length ? `<br>${t.modelPrices.map(e => `${esc(e.match)}: ${e.price == null ? 'مش متسعّر' : L.money(e.price)}`).join(' · ')}` : ''}${t.warrantyText ? `<br>${esc(t.warrantyText)}` : ''}</p></div>
+        <p>أساسي: ${t.price == null ? 'مش متسعّر' : L.money(t.price)} · ضمان ${t.warrantyDays || 0} يوم${(t.modelPrices || []).length ? `<br>${t.modelPrices.map(e => `${esc(e.match)}: ${e.price == null ? 'مش متسعّر' : L.money(e.price)}`).join(' · ')}` : ''}${L.templateGrades(t).length ? `<br>درجات: ${L.templateGrades(t).map(g => `${esc(g.name)}: ${g.price == null ? 'مش متسعّرة' : L.money(g.price)} · ضمان ${g.warrantyDays ?? t.warrantyDays ?? 0} يوم`).join(' · ')}` : ''}${t.warrantyText ? `<br>${esc(t.warrantyText)}` : ''}</p></div>
       <div class="btnrow" style="flex:0 0 auto"><button class="btn small" data-action="template-edit" data-id="${t.id}">تعديل</button>
       <button class="btn small danger" data-action="template-delete" data-id="${t.id}">حذف</button></div></div>`).join('')
       : '<div class="empty"><b>لسه مفيش قوالب</b>ضيف أول قالب تحت — مثال: تغيير شاشة بسعر لكل موديل وضمان 90 يوم.</div>'}
@@ -766,6 +782,9 @@ function vMore() {
       <div class="field"><label for="tpl-models">أسعار موديلات (سطر لكل موديل: الموديل = السعر)</label>
         <textarea id="tpl-models" dir="ltr" style="text-align:end" placeholder="iPhone 11 = 2400&#10;Samsung A52 = 1800&#10;iPhone 12 =">${esc((editing?.modelPrices || []).map(e => `${e.match} = ${e.price ?? ''}`).join('\n'))}</textarea>
         <p class="hint">الأدق بيطبق: «iPhone 11 Pro» ياخد سعر «iPhone 11» لو مالوش سعر خاص، وسطر من غير سعر = الموديل ده مش متسعّر.</p></div>
+      <div class="field"><label for="tpl-grades">درجات القطعة (سطر لكل درجة: الدرجة = السعر = الضمان بالأيام)</label>
+        <textarea id="tpl-grades" placeholder="أصلي = 3200 = 180&#10;مجدّد = 2400 = 90&#10;تجاري = 1500 = 30">${esc(L.templateGrades(editing).map(g => `${g.name} = ${g.price ?? ''} = ${g.warrantyDays ?? ''}`).join('\n'))}</textarea>
+        <p class="hint">العميل بيختار الدرجة عند الاستلام واختياره بيتسجل على التذكرة بسعرها وضمانها. سعر فاضي = درجة مش متسعّرة، وضمان فاضي = ضمان القالب.</p></div>
       <div class="cols"><div class="field"><label for="tpl-warranty">الضمان (يوم)</label>
         <input id="tpl-warranty" type="number" inputmode="numeric" min="0" value="${editing?.warrantyDays ?? 30}"></div>
       <div class="field"><label for="tpl-warranty-text">نص الضمان للعميل (اختياري)</label>
@@ -1204,9 +1223,11 @@ document.addEventListener('click', async e => {
     case 'template-save': {
       const parsed = L.parseModelPrices($('#tpl-models')?.value || '');
       if (!parsed.ok) { toast(parsed.error); break; }
+      const parsedGrades = L.parseGrades($('#tpl-grades')?.value || '');
+      if (!parsedGrades.ok) { toast(parsedGrades.error); break; }
       const v = L.validateFaultTemplate({ name: $('#tpl-name')?.value, price: $('#tpl-price')?.value,
         warrantyDays: $('#tpl-warranty')?.value, warrantyText: $('#tpl-warranty-text')?.value,
-        modelPrices: parsed.value });
+        modelPrices: parsed.value, grades: parsedGrades.value });
       if (!v.ok) { toast(v.error); break; }
       db.faultTemplates = db.faultTemplates || [];
       const dupName = db.faultTemplates.find(t => t.id !== templateEditId
@@ -1261,7 +1282,8 @@ document.addEventListener('input', e => {
     clearTimeout(el._deb); el._deb = setTimeout(() => { const pos = el.selectionStart; openSearchSheet(); render(); const q = $('#quick-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 120); }
   if (el.dataset.draft && draft) {
     draft[el.dataset.draft] = el.value;
-    if (['brand', 'model', 'faultTemplateId'].includes(el.dataset.draft)) {
+    if (el.dataset.draft === 'faultTemplateId') draft.gradeName = ''; // درجة قالب قديم ما تتنقلش لقالب جديد
+    if (['brand', 'model', 'faultTemplateId', 'gradeName'].includes(el.dataset.draft)) {
       const pv = $('#tpl-preview'); if (pv) pv.innerHTML = templatePreviewHtml(draft);
     }
     if (el.dataset.draft === 'phone') {

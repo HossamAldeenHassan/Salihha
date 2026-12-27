@@ -140,6 +140,7 @@ export function beforeAfterReport(job, shop = 'ورشة صَلِّحها') {
     ...rows.map(r => `- ${r.label}: ${mark(r.before)} ← ${mark(r.after)}${r.fixed ? ' (اتصلح)' : ''}`),
     `النتيجة: ${summary.okAfter}/${summary.total} بند سليم بعد الإصلاح${summary.fixed ? `، منها ${summary.fixed} كان به عطل واتصلح` : ''}${summary.stillIssue ? `، ولسه ${summary.stillIssue} به عطل` : ''}${summary.untested ? `، و${summary.untested} لم يُفحص` : ''}.`,
     `الإجمالي ${money(t.total)} · المدفوع ${money(t.paid)} · المتبقي ${money(t.remaining)}`,
+    ...(job.priceQuote?.grade ? [`درجة القطعة اللي اختارها العميل: «${job.priceQuote.grade}»`] : []),
     ...(job.priceQuote?.priced && job.priceQuote.source !== 'warranty'
       ? [`السعر المتفق مبدئيًا لقالب «${job.priceQuote.faultType}»: ${money(job.priceQuote.amount)}`] : []),
     ...(job.warrantyDays ? [`الضمان: ${job.warrantyDays} يوم على نفس العطل من التسليم`] : []),
@@ -401,7 +402,8 @@ export function validateBackup(obj) {
     if (!strOk(j.faultType, 80) || !strOk(j.warrantyOf, 80) || !strOk(j.promisedAt, 40))
       return bad('بيانات عطل/ضمان/ميعاد تالفة في النسخة — اترفضت');
     if (j.priceQuote != null && (!isObj(j.priceQuote) || !numOk(j.priceQuote.amount)
-      || !strOk(j.priceQuote.faultType, 80) || !strOk(j.priceQuote.warrantyText, 500)))
+      || !strOk(j.priceQuote.faultType, 80) || !strOk(j.priceQuote.warrantyText, 500)
+      || !strOk(j.priceQuote.grade, 60)))
       return bad('سعر قالب تالف في النسخة — اترفضت');
     if (Array.isArray(j.payments)) { const seen = new Set();
       for (const p of j.payments) { if (!p.requestId) continue;
@@ -437,10 +439,51 @@ export function validateBackup(obj) {
       || !strOk(t.warrantyText, 500)
       || (t.modelPrices != null && (!Array.isArray(t.modelPrices) || t.modelPrices.length > 50
         || t.modelPrices.some(e => !isObj(e) || !strOk(e.match, 80)
-          || !(e.price == null || numOk(e.price, 1e7))))))))
+          || !(e.price == null || numOk(e.price, 1e7)))))
+      || (t.grades != null && (!Array.isArray(t.grades) || t.grades.length > 10
+        || t.grades.some(g => !isObj(g) || !strOk(g.name, 60) || !g.name
+          || !(g.price == null || numOk(g.price, 1e7))
+          || !(g.warrantyDays == null || numOk(g.warrantyDays, 3650))))))))
     return bad('قوالب أعطال تالفة في النسخة — اترفضت');
   if (d.shop != null && !isObj(d.shop)) return bad('بيانات الورشة تالفة — اترفضت النسخة');
   return { ok: true, jobs: d.jobs.length, items: d.inventory.length };
+}
+
+/* ---------- أدلة الاستلام + رسالة حالة واتساب ----------
+   الأدلة (فحص/صور/توقيع/ملاحظات حالة) بتتجمع من التذكرة زي ما اتسجلت عند
+   الاستلام من غير ما نخترع بند ما حصلش، وبتتعرض في مكان واحد يقفل نزاع
+   «الخدش ده من عندكم». رسالة الحالة بتتبنى من مرحلة التذكرة الحالية فعلًا،
+   وبتتفتح في واتساب مكتوبة عشان صاحب المحل يراجعها ويدوس إرسال بنفسه —
+   لا إرسال تلقائي، ولا ملاحظات داخلية ولا تكلفة/ربح في الرسالة أبدًا. */
+export function intakeEvidence(job) {
+  const checked = CHECKLIST.filter((_, i) => job?.checklist?.[i]);
+  const unchecked = CHECKLIST.filter((_, i) => !job?.checklist?.[i]);
+  const photos = Array.isArray(job?.photos) ? job.photos.filter(Boolean).length : 0;
+  const hasSignature = !!job?.signature;
+  const conditionNotes = String(job?.conditionNotes || '').trim();
+  return { checked, unchecked, checkedCount: checked.length, total: CHECKLIST.length,
+    photos, hasSignature, conditionNotes,
+    complete: checked.length === CHECKLIST.length && photos > 0 && hasSignature,
+    missing: [...(checked.length < CHECKLIST.length ? [`فحص الاستلام ${checked.length}/${CHECKLIST.length}`] : []),
+      ...(photos ? [] : ['صور حالة الجهاز']), ...(hasSignature ? [] : ['توقيع العميل'])] };
+}
+export function waStatusMessage(job, shop = 'ورشة صَلِّحها') {
+  const t = jobTotals(job);
+  const dev = `${job.brand || ''} ${job.model || ''}`.trim();
+  const base = `أهلاً ${job.customerName || ''}، معاك ${shop}.`;
+  const grade = job.priceQuote?.grade ? ` القطعة المتفق عليها: درجة «${job.priceQuote.grade}»${job.priceQuote.priced ? ` بسعر متفق مبدئيًا ${money(job.priceQuote.amount)}` : ''} وضمان ${job.priceQuote.warrantyDays || 0} يوم.` : '';
+  const tail = ` رقم التتبع: ${job.code}`;
+  const map = {
+    received: `${base} استلمنا جهازك (${dev}) وهنفحصه ونبعتلك التكلفة قبل ما نبدأ أي إصلاح.${grade}${tail}`,
+    diagnosing: `${base} جهازك (${dev}) قيد الفحص دلوقتي، وهنبعتلك نتيجة التشخيص والتكلفة قبل أي إصلاح.${grade}${tail}`,
+    waiting_approval: `${base} خلّصنا فحص جهازك (${dev}). التكلفة الإجمالية ${money(t.total)}${t.paid ? `، المدفوع ${money(t.paid)} والمتبقي ${money(t.remaining)}` : ''}.${grade} رد علينا بـ«موافق» عشان نبدأ، أو كلّمنا لو عندك سؤال.${tail}`,
+    waiting_parts: `${base} جهازك (${dev}) مستني قطعة الغيار توصل، وأول ما توصل هنكمل الإصلاح على طول.${grade}${tail}`,
+    repairing: `${base} جهازك (${dev}) قيد الإصلاح دلوقتي، وهنبعتلك أول ما يبقى جاهز للاستلام.${grade}${tail}`,
+    ready: `${base} جهازك (${dev}) بقى جاهز للاستلام. المتبقي ${money(t.remaining)}.${grade}${tail}`,
+    delivered: `${base} جهازك (${dev}) اتسلّم${job.warrantyDays ? ` وعليه ضمان ${job.warrantyDays} يوم على نفس العطل` : ''}.${grade} احتفظ برقم التتبع: ${job.code}`,
+    cancelled: `${base} طلب إصلاح جهازك (${dev}) اتلغى، وتقدر تيجي تستلمه في أي وقت.${tail}`,
+  };
+  return map[job.status] || map.received;
 }
 
 export function waTemplate(kind, job, shop = 'ورشة صَلِّحها') {
@@ -673,8 +716,46 @@ export function validateFaultTemplate(raw = {}) {
     modelPrices.push({ match, price: p });
     if (modelPrices.length > 50) return { ok: false, error: 'أسعار الموديلات في القالب الواحد آخرها 50 سطر' };
   }
+  const grades = [];
+  for (const g of raw.grades || []) {
+    const gname = String(g?.name || '').trim().slice(0, 60);
+    if (!gname) continue;
+    const gp = priceOrNull(g.price);
+    if (gp === undefined) return { ok: false, error: `سعر درجة «${gname}» مش رقم صحيح — سيبه فاضي لو الدرجة مش متسعّرة` };
+    const gw = g.warrantyDays === '' || g.warrantyDays == null ? null : Number(g.warrantyDays);
+    if (gw !== null && (!Number.isInteger(gw) || gw < 0 || gw > 3650))
+      return { ok: false, error: `ضمان درجة «${gname}» لازم يكون أيام صحيحة من 0 لـ3650 أو فاضي ياخد ضمان القالب` };
+    if (grades.some(x => normText(x.name) === normText(gname)))
+      return { ok: false, error: `درجة «${gname}» مكررة في نفس القالب` };
+    grades.push({ name: gname, price: gp, warrantyDays: gw });
+    if (grades.length > 10) return { ok: false, error: 'درجات القطعة في القالب الواحد آخرها 10 درجات' };
+  }
   return { ok: true, value: { name, price, warrantyDays,
-    warrantyText: String(raw.warrantyText || '').trim().slice(0, 500), modelPrices } };
+    warrantyText: String(raw.warrantyText || '').trim().slice(0, 500), modelPrices, grades } };
+}
+// سطور «درجة = سعر = ضمان» من نموذج الإدخال؛ سعر فاضي = درجة مش متسعّرة،
+// وضمان فاضي = تاخد ضمان القالب. مثال: أصلي = 3200 = 180
+export function parseGrades(text = '') {
+  const out = [];
+  for (const line of String(text).split('\n')) {
+    const t = line.trim(); if (!t) continue;
+    const parts = t.split('=').map(s => s.trim());
+    const name = parts[0] || '';
+    if (!name) return { ok: false, error: `سطر درجة ناقص اسم الدرجة: «${t}»` };
+    const rawPrice = (parts[1] || '').replace(/[^\d.]/g, '');
+    const price = priceOrNull(rawPrice);
+    if (parts[1] && price === undefined) return { ok: false, error: `سعر درجة «${name}» مش رقم صحيح` };
+    const rawWarranty = (parts[2] || '').replace(/[^\d]/g, '');
+    out.push({ name, price: parts[1] ? price : null,
+      warrantyDays: rawWarranty ? Number(rawWarranty) : null });
+  }
+  return { ok: true, value: out };
+}
+export const templateGrades = template => Array.isArray(template?.grades) ? template.grades : [];
+export function resolveGrade(template, gradeName = '') {
+  const wanted = normText(gradeName);
+  if (!wanted) return null;
+  return templateGrades(template).find(g => normText(g.name) === wanted) || null;
 }
 // سطور «موديل = سعر» من نموذج الإدخال؛ سطر من غير سعر = موديل معروف بس مش متسعّر
 export function parseModelPrices(text = '') {
@@ -716,19 +797,29 @@ export function resolveTemplatePrice(template, brand = '', model = '') {
     ? { priced: false, amount: null, source: 'none', label: 'مش متسعّر' }
     : { priced: true, amount: base, source: 'base', label: money(base) };
 }
-export function applyTemplate(job, template, now = new Date()) {
-  const r = resolveTemplatePrice(template, job.brand, job.model);
+export function applyTemplate(job, template, now = new Date(), { grade = '' } = {}) {
+  // درجة القطعة اختيار العميل وبتتسجل على التذكرة: سعرها وضمانها بيقدّموا
+  // على سعر القالب الأساسي/الموديل، ودرجة بلا سعر = «مش متسعّرة» من غير
+  // ما نرجع لسعر تاني في صمت — العميل اختار الدرجة دي بالذات.
+  const g = resolveGrade(template, grade);
+  const r = g
+    ? (priceOrNull(g.price) == null
+      ? { priced: false, amount: null, source: 'grade', matched: g.name, label: 'مش متسعّر' }
+      : { priced: true, amount: priceOrNull(g.price), source: 'grade', matched: g.name, label: money(priceOrNull(g.price)) })
+    : resolveTemplatePrice(template, job.brand, job.model);
   job.templateId = template.id || null;
   job.faultType = template.name;
   if (Number.isInteger(template.warrantyDays)) job.warrantyDays = template.warrantyDays;
+  if (g && Number.isInteger(g.warrantyDays)) job.warrantyDays = g.warrantyDays;
   job.priceQuote = { templateId: template.id || null, faultType: template.name,
     priced: r.priced, amount: r.amount, source: r.source, matched: r.matched || '',
+    grade: g ? g.name : '',
     warrantyDays: job.warrantyDays || 0, warrantyText: String(template.warrantyText || '').slice(0, 500),
     at: now.toISOString() };
   job.history = job.history || [];
   job.history.push({ at: now.toISOString(), text: r.priced
-    ? `اتطبق قالب «${template.name}» بسعر متفق مبدئيًا ${money(r.amount)}${r.source === 'model' ? ` (سعر موديل ${r.matched})` : ''} وضمان ${job.warrantyDays || 0} يوم`
-    : `اتطبق قالب «${template.name}» — مش متسعّر، السعر بعد التشخيص وموافقة العميل` });
+    ? `اتطبق قالب «${template.name}»${g ? ` بدرجة «${g.name}» اختارها العميل` : ''} بسعر متفق مبدئيًا ${money(r.amount)}${r.source === 'model' ? ` (سعر موديل ${r.matched})` : ''} وضمان ${job.warrantyDays || 0} يوم`
+    : `اتطبق قالب «${template.name}»${g ? ` بدرجة «${g.name}»` : ''} — مش متسعّر، السعر بعد التشخيص وموافقة العميل` });
   return job.priceQuote;
 }
 export const faultTypeOf = job => String(job?.faultType || job?.priceQuote?.faultType || '').trim() || 'غير مصنّف';
